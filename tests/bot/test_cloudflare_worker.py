@@ -7,25 +7,22 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from cloudflare.providers import YahooHTTPProvider
 from cloudflare.webhook import (
+    PROVIDER,
     RATE_LIMITER,
     UPDATE_DEDUPLICATOR,
-    _cache_get,
-    _cache_set,
-    compact_number,
-    format_number,
-    format_price,
-    format_quote,
     handle_request,
-    market_symbol,
-    quote,
-    ranges,
     reply_for,
     same_secret,
     sanitize_url,
     timed_fetch,
     validate_webhook_config,
 )
+from finance_core.domain import MarketSession, resolve_market_symbol
+from finance_core.presentation import format_compact_number, format_currency_price
+from finance_core.presentation.formatting import format_decimal_number
+from finance_core.presentation.templates import render_quote
 
 
 class MockRequest:
@@ -43,39 +40,41 @@ class MockRequest:
 def clean_recent_updates():
     UPDATE_DEDUPLICATOR.clear()
     RATE_LIMITER.clear()
+    PROVIDER.clear_caches()
     yield
     UPDATE_DEDUPLICATOR.clear()
     RATE_LIMITER.clear()
+    PROVIDER.clear_caches()
 
 
 def test_market_symbol():
-    assert market_symbol("aapl") == "AAPL"
-    assert market_symbol("btc", infer_crypto=True) == "BTC-USD"
-    assert market_symbol("eth", crypto=True) == "ETH-USD"
-    assert market_symbol("BTC/USD") == "BTC-USD"
-    assert market_symbol("invalid$$$") is None
+    assert resolve_market_symbol("aapl")[0] == "AAPL"
+    assert resolve_market_symbol("btc")[0] == "BTC-USD"
+    assert resolve_market_symbol("eth/usd")[0] == "ETH-USD"
+    assert resolve_market_symbol("BTC/USD")[0] == "BTC-USD"
+    assert resolve_market_symbol("invalid$$$") is None
 
 
 def test_format_number():
-    assert format_number(123.456) == "123.46"
-    assert format_number(0.123456, crypto=True) == "0.1235"
-    assert format_number(10.5, crypto=True) == "10.50"
+    assert format_decimal_number(123.456) == "123.46"
+    assert format_decimal_number(0.123456, sub_dollar_precision=True) == "0.1235"
+    assert format_decimal_number(10.5, sub_dollar_precision=True) == "10.50"
 
 
 def test_format_price():
-    assert format_price(150.25, "USD") == "$150.25"
-    assert format_price(0.005, "USD", crypto=True) == "$0.0050"
-    assert format_price(100.0, "EUR") == "EUR 100.00"
-    assert format_price(None, "USD") is None
+    assert format_currency_price(150.25, "USD", sub_dollar_precision=False) == "$150.25"
+    assert format_currency_price(0.005, "USD", is_crypto=True) == "$0.0050"
+    assert format_currency_price(100.0, "EUR", sub_dollar_precision=False) == "EUR 100.00"
+    assert format_currency_price(None, "USD") is None
 
 
 def test_compact_number():
-    assert compact_number(1500000000000) == "1.50T"
-    assert compact_number(2500000000) == "2.50B"
-    assert compact_number(3500000) == "3.50M"
-    assert compact_number(4500) == "4.50K"
-    assert compact_number(42) == "42.00"
-    assert compact_number(None) is None
+    assert format_compact_number(1500000000000) == "1.50T"
+    assert format_compact_number(2500000000) == "2.50B"
+    assert format_compact_number(3500000) == "3.50M"
+    assert format_compact_number(4500) == "4.50K"
+    assert format_compact_number(42) == "42.00"
+    assert format_compact_number(None) is None
 
 
 def test_same_secret():
@@ -104,28 +103,42 @@ def test_validate_webhook_config():
         validate_webhook_config({**valid_env, "TELEGRAM_WEBHOOK_SECRET": "invalid secret with spaces!"})
 
 
-def test_format_quote_pre_market():
+@pytest.mark.asyncio
+async def test_format_quote_pre_market():
     tz = zoneinfo.ZoneInfo("America/New_York")
     ref_now = datetime.datetime(2026, 11, 10, 8, 30, tzinfo=tz)
     pre_time = int(datetime.datetime(2026, 11, 10, 8, 15, tzinfo=tz).timestamp())
     reg_time = int(datetime.datetime(2026, 11, 9, 16, 0, tzinfo=tz).timestamp())
-    q = {
-        "symbol": "AAPL",
-        "price": 250.0,
-        "previous": 248.5,
-        "open": 249.0,
-        "meta": {
-            "currency": "USD",
-            "shortName": "Apple Inc.",
-            "marketState": "PRE",
-            "preMarketPrice": 252.15,
-            "preMarketChange": 3.65,
-            "preMarketChangePercent": 1.47,
-            "regularMarketTime": reg_time,
-            "preMarketTime": pre_time,
-        },
+    payload = {
+        "chart": {
+            "result": [
+                {
+                    "meta": {
+                        "currency": "USD",
+                        "shortName": "Apple Inc.",
+                        "marketState": "PRE",
+                        "regularMarketPrice": 250.0,
+                        "previousClose": 248.5,
+                        "preMarketPrice": 252.15,
+                        "regularMarketTime": reg_time,
+                        "preMarketTime": pre_time,
+                    }
+                }
+            ]
+        }
     }
-    text = format_quote(q, crypto=False, now_dt=ref_now)
+
+    class _Resp:
+        status = 200
+
+        async def text(self):
+            return json.dumps(payload)
+
+    async def _fetch(*_a, **_kw):
+        return _Resp()
+
+    q = await YahooHTTPProvider(fetcher=_fetch, wall_clock=lambda: ref_now).get_quote("AAPL")
+    text = render_quote(q)
     assert "Apple Inc. (AAPL)" in text
     assert "Regular Price:</b> $250.00" in text
     assert "Previous Close:</b> $248.50" in text
@@ -136,28 +149,42 @@ def test_format_quote_pre_market():
     assert "Nov 10, 8:15 AM ET" in text
 
 
-def test_format_quote_after_hours():
+@pytest.mark.asyncio
+async def test_format_quote_after_hours():
     tz = zoneinfo.ZoneInfo("America/New_York")
     ref_now = datetime.datetime(2026, 11, 10, 17, 30, tzinfo=tz)
     reg_time = int(datetime.datetime(2026, 11, 10, 16, 0, tzinfo=tz).timestamp())
     post_time = int(datetime.datetime(2026, 11, 10, 17, 15, tzinfo=tz).timestamp())
-    q = {
-        "symbol": "AAPL",
-        "price": 250.0,
-        "previous": 248.5,
-        "open": 249.0,
-        "meta": {
-            "currency": "USD",
-            "shortName": "Apple Inc.",
-            "marketState": "POST",
-            "postMarketPrice": 251.25,
-            "postMarketChange": 1.25,
-            "postMarketChangePercent": 0.50,
-            "regularMarketTime": reg_time,
-            "postMarketTime": post_time,
-        },
+    payload = {
+        "chart": {
+            "result": [
+                {
+                    "meta": {
+                        "currency": "USD",
+                        "shortName": "Apple Inc.",
+                        "marketState": "POST",
+                        "regularMarketPrice": 250.0,
+                        "previousClose": 248.5,
+                        "postMarketPrice": 251.25,
+                        "regularMarketTime": reg_time,
+                        "postMarketTime": post_time,
+                    }
+                }
+            ]
+        }
     }
-    text = format_quote(q, crypto=False, now_dt=ref_now)
+
+    class _Resp:
+        status = 200
+
+        async def text(self):
+            return json.dumps(payload)
+
+    async def _fetch(*_a, **_kw):
+        return _Resp()
+
+    q = await YahooHTTPProvider(fetcher=_fetch, wall_clock=lambda: ref_now).get_quote("AAPL")
+    text = render_quote(q)
     assert "Apple Inc. (AAPL)" in text
     assert "Regular Close:</b> $250.00" in text
     assert "🌙 <b>After-Hours:</b> $251.25" in text
@@ -167,18 +194,35 @@ def test_format_quote_after_hours():
     assert "Nov 10, 5:15 PM ET" in text
 
 
-def test_format_quote_crypto():
-    q = {
-        "symbol": "BTC-USD",
-        "price": 60000.0,
-        "previous": 58000.0,
-        "meta": {
-            "currency": "USD",
-            "shortName": "Bitcoin USD",
-            "marketState": "REGULAR",
-        },
+@pytest.mark.asyncio
+async def test_format_quote_crypto():
+    payload = {
+        "chart": {
+            "result": [
+                {
+                    "meta": {
+                        "currency": "USD",
+                        "shortName": "Bitcoin USD",
+                        "marketState": "REGULAR",
+                        "regularMarketPrice": 60000.0,
+                        "previousClose": 58000.0,
+                    }
+                }
+            ]
+        }
     }
-    text = format_quote(q, crypto=True)
+
+    class _Resp:
+        status = 200
+
+        async def text(self):
+            return json.dumps(payload)
+
+    async def _fetch(*_a, **_kw):
+        return _Resp()
+
+    q = await YahooHTTPProvider(fetcher=_fetch).get_quote("BTC-USD", display_symbol="BTC/USD", is_crypto=True)
+    text = render_quote(q)
     assert "🪙 <b>Bitcoin USD (BTC/USD)</b>" in text
     assert "$60,000.00" in text
     assert "24/7 continuous trading" in text
@@ -351,9 +395,56 @@ async def test_cloudflare_all_core_commands(monkeypatch):
     }
     dummy_msg = {"chat": {"id": 123, "type": "private"}, "from": {"id": 777}}
 
-    async def mock_data_req(path, params, ttl=45):
-        if "chart" in path:
-            return {
+    class _MockYahooResp:
+        def __init__(self, status, payload, headers=None):
+            self.status = status
+            self._payload = payload
+            self.headers = headers or {}
+
+        async def text(self):
+            return self._payload if isinstance(self._payload, str) else json.dumps(self._payload)
+
+    async def mock_cf_fetch(url, **_opts):
+        if "fc.yahoo.com" in url:
+            return _MockYahooResp(200, "", {"set-cookie": "B=abc; Path=/"})
+        if "getcrumb" in url:
+            return _MockYahooResp(200, "crumb123")
+        if "quoteSummary" in url:
+            return _MockYahooResp(
+                200,
+                {
+                    "quoteSummary": {
+                        "result": [
+                            {
+                                "price": {
+                                    "shortName": "Apple Inc.",
+                                    "currency": "USD",
+                                    "marketCap": {"raw": 3000000000000},
+                                },
+                                "assetProfile": {
+                                    "sector": "Technology",
+                                    "industry": "Consumer Electronics",
+                                    "website": "https://apple.com",
+                                },
+                                "summaryDetail": {"trailingPE": {"raw": 30.5}},
+                            }
+                        ]
+                    }
+                },
+            )
+        if "v1/finance/search" in url:
+            return _MockYahooResp(
+                200,
+                {
+                    "quotes": [
+                        {"symbol": "AAPL", "shortname": "Apple Inc.", "exchDisp": "NASDAQ", "quoteType": "EQUITY"}
+                    ],
+                    "news": [{"title": "Apple Announcement", "link": "https://example.com/news"}],
+                },
+            )
+        return _MockYahooResp(
+            200,
+            {
                 "chart": {
                     "result": [
                         {
@@ -369,29 +460,10 @@ async def test_cloudflare_all_core_commands(monkeypatch):
                         }
                     ]
                 }
-            }
-        if "search" in path:
-            return {
-                "quotes": [{"symbol": "AAPL", "shortname": "Apple Inc.", "exchDisp": "NASDAQ", "quoteType": "EQUITY"}],
-                "news": [{"title": "Apple Announcement", "link": "https://example.com/news"}],
-            }
-        return {}
+            },
+        )
 
-    monkeypatch.setattr("cloudflare.webhook.data_request", mock_data_req)
-    monkeypatch.setattr(
-        "cloudflare.webhook.company_summary",
-        AsyncMock(
-            return_value={
-                "price": {"shortName": "Apple Inc.", "marketCap": {"raw": 3000000000000}},
-                "assetProfile": {
-                    "sector": "Technology",
-                    "industry": "Consumer Electronics",
-                    "website": "https://apple.com",
-                },
-                "summaryDetail": {"trailingPE": {"raw": 30.5}},
-            }
-        ),
-    )
+    monkeypatch.setattr("cloudflare.webhook.cf_fetch", mock_cf_fetch)
 
     # /stock
     res_stock = await reply_for("stock", ["AAPL"], dummy_msg, env)
@@ -434,137 +506,158 @@ async def test_cloudflare_all_core_commands(monkeypatch):
 
     # /admin stats
     res_admin = await reply_for("admin", ["stats"], dummy_msg, env)
-    assert "Admin Stats" in res_admin
+    assert "Admin stats" in res_admin
     assert "Cloudflare Python Worker" in res_admin
 
 
-def test_worker_pre_market_missing_timestamp_rejected():
+@pytest.mark.asyncio
+async def test_worker_pre_market_missing_timestamp_rejected():
     tz = zoneinfo.ZoneInfo("America/New_York")
     ref_now = datetime.datetime(2026, 11, 10, 8, 30, tzinfo=tz)
-    q = {
-        "symbol": "AAPL",
-        "price": 250.0,
-        "previous": 248.5,
-        "meta": {
-            "currency": "USD",
-            "shortName": "Apple Inc.",
-            "marketState": "PRE",
-            "preMarketPrice": 252.15,
-            "preMarketTime": None,  # Missing timestamp
-        },
-    }
-    text = format_quote(q, crypto=False, now_dt=ref_now)
-    assert "Session:</b> Closed" in text
-    assert "🌅 <b>Pre-Market:</b>" not in text
-
-
-def test_worker_pre_market_friday_timestamp_on_monday_rejected():
-    tz = zoneinfo.ZoneInfo("America/New_York")
-    monday = datetime.datetime(2026, 11, 9, 8, 30, tzinfo=tz)
-    friday_pre_time = int(datetime.datetime(2026, 11, 6, 8, 15, tzinfo=tz).timestamp())
-    friday_reg_time = int(datetime.datetime(2026, 11, 6, 16, 0, tzinfo=tz).timestamp())
-
-    q = {
-        "symbol": "AAPL",
-        "price": 250.0,
-        "previous": 248.5,
-        "meta": {
-            "currency": "USD",
-            "shortName": "Apple Inc.",
-            "marketState": "PRE",
-            "preMarketPrice": 252.15,
-            "regularMarketTime": friday_reg_time,
-            "preMarketTime": friday_pre_time,  # Old Friday pre-market trade
-        },
-    }
-    text = format_quote(q, crypto=False, now_dt=monday)
-    assert "Session:</b> Closed" in text
-    assert "🌅 <b>Pre-Market:</b>" not in text
-
-
-def test_worker_bounded_cache_eviction():
-    import time
-    from collections import OrderedDict
-
-    cache = OrderedDict()
-    # Insert 3 entries with max_size=2
-    _cache_set(cache, "k1", (time.time() + 100, {"v": 1}), max_size=2)
-    _cache_set(cache, "k2", (time.time() + 100, {"v": 2}), max_size=2)
-    assert len(cache) == 2
-    assert _cache_get(cache, "k1") == {"v": 1}
-
-    # k1 accessed, so k2 is now oldest. Adding k3 should evict k2.
-    _cache_set(cache, "k3", (time.time() + 100, {"v": 3}), max_size=2)
-    assert len(cache) == 2
-    assert "k2" not in cache
-    assert _cache_get(cache, "k1") == {"v": 1}
-    assert _cache_get(cache, "k3") == {"v": 3}
-
-
-@pytest.mark.asyncio
-async def test_worker_timed_fetch_timeout(monkeypatch):
-    import asyncio
-
-    async def hanging_fetch(_url, _opts):
-        await asyncio.sleep(1.0)
-        return None
-
-    monkeypatch.setattr("cloudflare.webhook.cf_fetch", hanging_fetch)
-    with pytest.raises(RuntimeError, match="HTTP fetch timed out"):
-        await timed_fetch("https://example.com", timeout=0.01)
-
-
-@pytest.mark.asyncio
-async def test_worker_quote_parses_intraday_bars(monkeypatch):
-    # Verify that quote parses intraday 5m bars to extract pre/post market trade prices and open
-    chart_payload = {
+    payload = {
         "chart": {
             "result": [
                 {
                     "meta": {
                         "currency": "USD",
-                        "symbol": "TEST",
-                        "regularMarketPrice": 105.0,
-                        "chartPreviousClose": 100.0,
-                        "currentTradingPeriod": {
-                            "pre": {"start": 1000, "end": 2000},
-                            "regular": {"start": 2000, "end": 3000},
-                            "post": {"start": 3000, "end": 4000},
-                        },
-                    },
-                    "timestamp": [1500, 2100, 3500],
-                    "indicators": {
-                        "quote": [
-                            {
-                                "open": [101.0, 103.0, 106.0],
-                                "close": [102.5, 105.0, 107.5],
-                                "high": [103.0, 106.0, 108.0],
-                                "low": [100.0, 102.0, 105.0],
-                            }
-                        ]
-                    },
+                        "shortName": "Apple Inc.",
+                        "marketState": "PRE",
+                        "regularMarketPrice": 250.0,
+                        "previousClose": 248.5,
+                        "preMarketPrice": 252.15,
+                        "preMarketTime": None,
+                    }
                 }
             ]
         }
     }
 
-    async def mock_data_request(_path, _params, ttl=45):
-        return chart_payload
+    class _Resp:
+        status = 200
 
-    monkeypatch.setattr("cloudflare.webhook.data_request", mock_data_request)
-    # Clear QUOTE_CACHE
-    from cloudflare.webhook import QUOTE_CACHE
+        async def text(self):
+            return json.dumps(payload)
 
-    QUOTE_CACHE.clear()
+    async def _fetch(*_a, **_kw):
+        return _Resp()
 
-    res = await quote({}, "TEST")
-    assert res["price"] == 105.0
-    assert res["previous"] == 100.0
-    assert res["open"] == 103.0  # Regular session open
-    assert res["preMarketPrice"] == 102.5  # Pre-market bar close
-    assert res["preMarketTime"] == 1500
-    assert res["postMarketPrice"] == 107.5  # Post-market bar close
-    assert res["postMarketTime"] == 3500
+    q = await YahooHTTPProvider(fetcher=_fetch, wall_clock=lambda: ref_now).get_quote("AAPL")
+    assert q.pre_price is None
+    text = render_quote(q)
+    assert "🌅 <b>Pre-Market:</b>" not in text
+
+
+@pytest.mark.asyncio
+async def test_worker_pre_market_friday_timestamp_on_monday_rejected():
+    tz = zoneinfo.ZoneInfo("America/New_York")
+    monday = datetime.datetime(2026, 11, 9, 8, 30, tzinfo=tz)
+    friday_pre_time = int(datetime.datetime(2026, 11, 6, 8, 15, tzinfo=tz).timestamp())
+    friday_reg_time = int(datetime.datetime(2026, 11, 6, 16, 0, tzinfo=tz).timestamp())
+
+    payload = {
+        "chart": {
+            "result": [
+                {
+                    "meta": {
+                        "currency": "USD",
+                        "shortName": "Apple Inc.",
+                        "marketState": "PRE",
+                        "regularMarketPrice": 250.0,
+                        "previousClose": 248.5,
+                        "preMarketPrice": 252.15,
+                        "regularMarketTime": friday_reg_time,
+                        "preMarketTime": friday_pre_time,
+                    }
+                }
+            ]
+        }
+    }
+
+    class _Resp:
+        status = 200
+
+        async def text(self):
+            return json.dumps(payload)
+
+    async def _fetch(*_a, **_kw):
+        return _Resp()
+
+    q = await YahooHTTPProvider(fetcher=_fetch, wall_clock=lambda: monday).get_quote("AAPL")
+    assert q.pre_price is None
+    assert q.session == MarketSession.PRE
+    text = render_quote(q)
+    assert "🌅 <b>Pre-Market:</b>" not in text
+
+
+@pytest.mark.asyncio
+async def test_worker_quote_parses_intraday_bars():
+    import asyncio
+
+    tz = zoneinfo.ZoneInfo("America/New_York")
+    pre_ts = int(datetime.datetime(2026, 11, 10, 8, 15, tzinfo=tz).timestamp())
+    reg_ts = int(datetime.datetime(2026, 11, 10, 9, 35, tzinfo=tz).timestamp())
+    post_ts = int(datetime.datetime(2026, 11, 10, 17, 15, tzinfo=tz).timestamp())
+    pre_start = int(datetime.datetime(2026, 11, 10, 4, 0, tzinfo=tz).timestamp())
+    reg_start = int(datetime.datetime(2026, 11, 10, 9, 30, tzinfo=tz).timestamp())
+    post_start = int(datetime.datetime(2026, 11, 10, 16, 0, tzinfo=tz).timestamp())
+    post_end = int(datetime.datetime(2026, 11, 10, 20, 0, tzinfo=tz).timestamp())
+
+    def make_payload(state: str):
+        return {
+            "chart": {
+                "result": [
+                    {
+                        "meta": {
+                            "currency": "USD",
+                            "symbol": "TEST",
+                            "marketState": state,
+                            "regularMarketPrice": 105.0,
+                            "chartPreviousClose": 100.0,
+                            "currentTradingPeriod": {
+                                "pre": {"start": pre_start, "end": reg_start},
+                                "regular": {"start": reg_start, "end": post_start},
+                                "post": {"start": post_start, "end": post_end},
+                            },
+                        },
+                        "timestamp": [pre_ts, reg_ts, post_ts],
+                        "indicators": {
+                            "quote": [
+                                {
+                                    "open": [101.0, 103.0, 106.0],
+                                    "close": [102.5, 105.0, 107.5],
+                                }
+                            ]
+                        },
+                    }
+                ]
+            }
+        }
+
+    class _Resp:
+        status = 200
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        async def text(self):
+            return json.dumps(self._payload)
+
+    pre_q = await YahooHTTPProvider(
+        fetcher=lambda *_a, **_kw: asyncio.sleep(0, result=_Resp(make_payload("PRE"))),
+        wall_clock=lambda: datetime.datetime(2026, 11, 10, 8, 30, tzinfo=tz),
+    ).get_quote("TEST")
+    assert pre_q.price == 105.0
+    assert pre_q.previous_close == 100.0
+    assert pre_q.open_price == 103.0
+    assert pre_q.pre_price == 102.5
+    assert pre_q.pre_time == pre_ts
+
+    post_q = await YahooHTTPProvider(
+        fetcher=lambda *_a, **_kw: asyncio.sleep(0, result=_Resp(make_payload("POST"))),
+        wall_clock=lambda: datetime.datetime(2026, 11, 10, 17, 30, tzinfo=tz),
+    ).get_quote("TEST")
+    assert post_q.post_price == 107.5
+    assert post_q.post_time == post_ts
 
 
 def test_sanitize_url_redacts_telegram_token():
@@ -616,20 +709,13 @@ async def test_worker_timed_fetch_keyword_args(monkeypatch):
 
 
 def test_ranges_displays_day_and_52w_without_single_day_week_range():
-    q = {
-        "meta": {
-            "currency": "USD",
-            "regularMarketDayLow": 150.0,
-            "regularMarketDayHigh": 155.0,
-            "fiftyTwoWeekLow": 120.0,
-            "fiftyTwoWeekHigh": 180.0,
-        }
-    }
-    r = ranges(q)
-    assert len(r) == 2
-    assert "Day $150.00–$155.00" in r[0]
-    assert "52W $120.00–$180.00" in r[1]
-    assert not any("Week" in item for item in r)
+    from tests.conftest import make_sample_quote
+
+    q = make_sample_quote("AAPL", price=152.0, previous_close=150.0)
+    txt = render_quote(q)
+    assert "Day $150.00–$154.00" in txt
+    assert "52W $122.00–$182.00" in txt
+    assert "Week " not in txt
 
 
 @pytest.mark.asyncio

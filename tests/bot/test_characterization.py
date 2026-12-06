@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
-
 import pytest
 
 from bot import config
@@ -38,16 +36,14 @@ def reset_all_runtime_state(monkeypatch):
     SEARCH_CACHE.clear()
     cf_webhook.UPDATE_DEDUPLICATOR.clear()
     cf_webhook.RATE_LIMITER.clear()
-    cf_webhook.QUOTE_CACHE.clear()
-    cf_webhook.DATA_CACHE.clear()
+    cf_webhook.PROVIDER.clear_caches()
     yield
     USER_COOLDOWNS.clear()
     QUOTE_CACHE.clear()
     SEARCH_CACHE.clear()
     cf_webhook.UPDATE_DEDUPLICATOR.clear()
     cf_webhook.RATE_LIMITER.clear()
-    cf_webhook.QUOTE_CACHE.clear()
-    cf_webhook.DATA_CACHE.clear()
+    cf_webhook.PROVIDER.clear_caches()
 
 
 @pytest.mark.asyncio
@@ -128,40 +124,70 @@ async def test_cloudflare_all_commands_characterization(monkeypatch):
     env = make_cf_env(ADMIN_USER_IDS="777")
     msg = {"chat": {"id": 123, "type": "private"}, "from": {"id": 777}}
 
-    async def fake_data_request(path, _params, ttl=45):
-        if "search" in path:
-            return {
-                "quotes": [{"symbol": "AAPL", "shortname": "Apple Inc.", "quoteType": "EQUITY"}],
-                "news": [{"title": "Apple News", "link": "https://example.com/n"}],
-            }
-        return {
-            "chart": {
-                "result": [
-                    {
-                        "meta": {
-                            "currency": "USD",
-                            "shortName": "Apple Inc.",
-                            "regularMarketPrice": 195.5,
-                            "previousClose": 192.0,
-                        },
-                        "timestamp": [1730903400, 1730907000],
-                        "indicators": {"quote": [{"open": [193.0, 194.0], "close": [194.0, 195.5]}]},
-                    }
-                ]
-            }
-        }
+    import json
 
-    monkeypatch.setattr("cloudflare.webhook.data_request", fake_data_request)
-    monkeypatch.setattr(
-        "cloudflare.webhook.company_summary",
-        AsyncMock(
-            return_value={
-                "price": {"shortName": "Apple Inc.", "currency": "USD", "marketCap": {"raw": 3000000000000}},
-                "assetProfile": {"sector": "Technology", "industry": "Hardware"},
-                "summaryDetail": {"trailingPE": {"raw": 30.0}},
-            }
-        ),
-    )
+    class _MockCFResp:
+        def __init__(self, status, payload, headers=None):
+            self.status = status
+            self._payload = payload
+            self.headers = headers or {}
+
+        async def text(self):
+            return self._payload if isinstance(self._payload, str) else json.dumps(self._payload)
+
+    async def fake_cf_fetch(url, **_opts):
+        if "fc.yahoo.com" in url:
+            return _MockCFResp(200, "", {"set-cookie": "B=abc; Path=/"})
+        if "getcrumb" in url:
+            return _MockCFResp(200, "crumb123")
+        if "quoteSummary" in url:
+            return _MockCFResp(
+                200,
+                {
+                    "quoteSummary": {
+                        "result": [
+                            {
+                                "price": {
+                                    "shortName": "Apple Inc.",
+                                    "currency": "USD",
+                                    "marketCap": {"raw": 3000000000000},
+                                },
+                                "assetProfile": {"sector": "Technology", "industry": "Hardware"},
+                                "summaryDetail": {"trailingPE": {"raw": 30.0}},
+                            }
+                        ]
+                    }
+                },
+            )
+        if "v1/finance/search" in url:
+            return _MockCFResp(
+                200,
+                {
+                    "quotes": [{"symbol": "AAPL", "shortname": "Apple Inc.", "quoteType": "EQUITY"}],
+                    "news": [{"title": "Apple News", "link": "https://example.com/n"}],
+                },
+            )
+        return _MockCFResp(
+            200,
+            {
+                "chart": {
+                    "result": [
+                        {
+                            "meta": {
+                                "currency": "USD",
+                                "shortName": "Apple Inc.",
+                                "regularMarketPrice": 195.5,
+                                "previousClose": 192.0,
+                            },
+                            "timestamp": [1730903400, 1730907000],
+                            "indicators": {"quote": [{"open": [193.0, 194.0], "close": [194.0, 195.5]}]},
+                        }
+                    ]
+                }
+            },
+        )
+
+    monkeypatch.setattr("cloudflare.webhook.cf_fetch", fake_cf_fetch)
 
     for cmd, args, expected in [
         ("start", [], "Financial Market Bot"),
@@ -175,7 +201,7 @@ async def test_cloudflare_all_commands_characterization(monkeypatch):
         ("indicies", [], "Major Market Indices"),
         ("search", ["Apple"], "AAPL"),
         ("compare", ["AAPL", "MSFT"], "Compare"),
-        ("admin", ["stats"], "Admin Stats"),
+        ("admin", ["stats"], "Admin stats"),
         ("alert", [], "retired"),
         ("watchlist", [], "retired"),
     ]:
