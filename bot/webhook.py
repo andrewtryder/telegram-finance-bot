@@ -50,6 +50,10 @@ def create_server(application, secret: str, *, wait_timeout: float = 15.0) -> we
 
         outcome = await deduplicator.acquire(update_id)
         if outcome == AcquireResult.DUPLICATE_COMPLETED:
+            if isinstance(bot_data, dict):
+                metrics = bot_data.get("metrics")
+                if metrics is not None:
+                    metrics.record_duplicate()
             return web.json_response({"ok": True, "duplicate": True})
         if outcome in (AcquireResult.DUPLICATE_FAILED, AcquireResult.DUPLICATE_TIMEOUT):
             raise web.HTTPServiceUnavailable()
@@ -93,10 +97,16 @@ def main():
         logger.error("bot.webhook requires BOT_MODE=webhook (got %s)", settings.bot_mode)
         sys.exit(1)
 
-    init_honeybadger()
+    for warning in settings.access_policy.warnings:
+        logger.warning("%s", warning)
+
+    init_honeybadger(api_key=settings.honeybadger_api_key, environment=settings.honeybadger_environment)
     application = ApplicationBuilder().token(settings.telegram_bot_token).build()
     application.bot_data["provider"] = container.provider
     application.bot_data["settings"] = settings
+    application.bot_data["cache"] = container.cache
+    application.bot_data["rate_limiter"] = container.rate_limiter
+    application.bot_data["metrics"] = container.metrics
     register_handlers(application)
     server = create_server(application, settings.telegram_webhook_secret)
     server[READY_STATE_KEY]["ready"] = False
@@ -105,13 +115,20 @@ def main():
         await application.initialize()
         await application.start()
         server[READY_STATE_KEY]["ready"] = True
+        logger.info("Webhook server ready on 0.0.0.0:%s (access_mode=%s)", settings.port, settings.access_policy.mode)
+
+    async def shutdown(_server):
+        server[READY_STATE_KEY]["ready"] = False
+        logger.info("Webhook server shutting down gracefully...")
 
     async def cleanup(_server):
         server[READY_STATE_KEY]["ready"] = False
         await application.stop()
         await application.shutdown()
+        logger.info("metrics_snapshot_shutdown %s", container.metrics.snapshot())
 
     server.on_startup.append(startup)
+    server.on_shutdown.append(shutdown)
     server.on_cleanup.append(cleanup)
     web.run_app(server, host="0.0.0.0", port=settings.port, access_log=None)
 

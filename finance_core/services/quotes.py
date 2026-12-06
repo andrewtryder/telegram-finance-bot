@@ -19,9 +19,11 @@ def _mark_stale_quote(quote: Quote, exc: BaseException) -> Quote:
 
 
 class QuoteService:
-    def __init__(self, provider: QuoteProvider, *, cache: AsyncTTLCache | None = None, quote_ttl: float = 45.0) -> None:
+    def __init__(
+        self, provider: QuoteProvider, *, cache: AsyncTTLCache | None = None, quote_ttl: float | None = None
+    ) -> None:
         self._provider = provider
-        self._cache = cache or AsyncTTLCache(maxsize=200, default_ttl=quote_ttl)
+        self._cache = cache or AsyncTTLCache(maxsize=200, default_ttl=quote_ttl if quote_ttl is not None else 45.0)
         self._quote_ttl = quote_ttl
 
     async def _get_quote_cached(self, symbol: str, *, display_symbol: str, is_crypto: bool) -> Quote:

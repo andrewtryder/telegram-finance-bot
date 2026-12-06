@@ -38,6 +38,7 @@ async def test_ptb_and_cloudflare_produce_identical_outputs(monkeypatch):
     USER_COOLDOWNS.clear()
     cf_webhook.UPDATE_DEDUPLICATOR.clear()
     cf_webhook.RATE_LIMITER.clear()
+    cf_webhook.CACHE.clear()
 
     provider = FakeMarketDataProvider(
         quotes={

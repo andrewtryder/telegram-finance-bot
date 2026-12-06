@@ -36,6 +36,7 @@ def reset_all_runtime_state(monkeypatch):
     SEARCH_CACHE.clear()
     cf_webhook.UPDATE_DEDUPLICATOR.clear()
     cf_webhook.RATE_LIMITER.clear()
+    cf_webhook.CACHE.clear()
     cf_webhook.PROVIDER.clear_caches()
     yield
     USER_COOLDOWNS.clear()
@@ -43,6 +44,7 @@ def reset_all_runtime_state(monkeypatch):
     SEARCH_CACHE.clear()
     cf_webhook.UPDATE_DEDUPLICATOR.clear()
     cf_webhook.RATE_LIMITER.clear()
+    cf_webhook.CACHE.clear()
     cf_webhook.PROVIDER.clear_caches()
 
 

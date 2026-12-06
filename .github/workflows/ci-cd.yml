@@ -13,8 +13,8 @@ on:
         type: choice
         options:
           - none
-          - cloudflare
           - railway
+          - cloudflare
 
 permissions:
   contents: read
@@ -58,7 +58,7 @@ jobs:
           docker build -t telegram-finance-bot:ci .
           docker run --rm telegram-finance-bot:ci python -c "import bot.main, bot.webhook, finance_core; print('Docker imports OK')"
 
-  # JOB 3: DEPLOYMENT (Only runs on direct pushes or completed merges to main after tests pass)
+  # JOB 3: DEPLOYMENT (Manual Railway deployment via workflow_dispatch after tests pass)
   deploy:
     needs: test-and-lint
     if: github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'railway'
@@ -87,21 +87,26 @@ jobs:
 
       - name: Sync GitHub Secrets to Railway
         run: |
-          railway variables set \
-            BOT_MODE=webhook \
-            TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" \
-            TELEGRAM_WEBHOOK_SECRET="$TELEGRAM_WEBHOOK_SECRET" \
-            DROP_PENDING_UPDATES=false \
-            ALLOWED_CHAT_IDS="$ALLOWED_CHAT_IDS" \
-            HONEYBADGER_API_KEY="$HONEYBADGER_API_KEY" \
-            HONEYBADGER_ENVIRONMENT=production \
-            --service "$RAILWAY_SERVICE_NAME"
+          vars=(
+            "BOT_MODE=webhook"
+            "DROP_PENDING_UPDATES=false"
+            "HONEYBADGER_ENVIRONMENT=production"
+          )
+          [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && vars+=("TELEGRAM_BOT_TOKEN=$TELEGRAM_BOT_TOKEN")
+          [ -n "${TELEGRAM_WEBHOOK_SECRET:-}" ] && vars+=("TELEGRAM_WEBHOOK_SECRET=$TELEGRAM_WEBHOOK_SECRET")
+          [ -n "${ACCESS_MODE:-}" ] && vars+=("ACCESS_MODE=$ACCESS_MODE")
+          [ -n "${ALLOWED_CHAT_IDS:-}" ] && vars+=("ALLOWED_CHAT_IDS=$ALLOWED_CHAT_IDS")
+          [ -n "${ADMIN_USER_IDS:-}" ] && vars+=("ADMIN_USER_IDS=$ADMIN_USER_IDS")
+          [ -n "${HONEYBADGER_API_KEY:-}" ] && vars+=("HONEYBADGER_API_KEY=$HONEYBADGER_API_KEY")
+          railway variables set "${vars[@]}" --service "$RAILWAY_SERVICE_NAME"
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
           RAILWAY_SERVICE_NAME: ${{ secrets.RAILWAY_SERVICE_NAME }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          ACCESS_MODE: ${{ secrets.ACCESS_MODE }}
           ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
+          ADMIN_USER_IDS: ${{ secrets.ADMIN_USER_IDS }}
           HONEYBADGER_API_KEY: ${{ secrets.HONEYBADGER_API_KEY }}
 
       - name: Deploy via Railway CLI

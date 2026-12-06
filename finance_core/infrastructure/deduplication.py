@@ -42,7 +42,6 @@ class UpdateDeduplicator:
             raise ValueError("wait_timeout must be > 0")
         self.max_completed = max_completed
         self.wait_timeout = wait_timeout
-        self._lock = asyncio.Lock()
         self._completed: OrderedDict[int, None] = OrderedDict()
         self._in_flight: dict[int, _InFlightEntry] = {}
 
@@ -67,14 +66,13 @@ class UpdateDeduplicator:
 
     async def acquire(self, update_id: int) -> AcquireResult:
         """Acquire processing rights for update_id, or wait for an active primary request."""
-        async with self._lock:
-            if update_id in self._completed:
-                self._completed.move_to_end(update_id)
-                return AcquireResult.DUPLICATE_COMPLETED
-            entry = self._in_flight.get(update_id)
-            if entry is None:
-                self._in_flight[update_id] = _InFlightEntry()
-                return AcquireResult.PROCEED
+        if update_id in self._completed:
+            self._completed.move_to_end(update_id)
+            return AcquireResult.DUPLICATE_COMPLETED
+        entry = self._in_flight.get(update_id)
+        if entry is None:
+            self._in_flight[update_id] = _InFlightEntry()
+            return AcquireResult.PROCEED
 
         try:
             await asyncio.wait_for(entry.event.wait(), timeout=self.wait_timeout)
@@ -87,20 +85,18 @@ class UpdateDeduplicator:
 
     async def complete(self, update_id: int) -> None:
         """Mark update_id as completed, cache it, and wake any waiting duplicates."""
-        async with self._lock:
-            entry = self._in_flight.pop(update_id, None)
-            self._completed[update_id] = None
-            self._completed.move_to_end(update_id)
-            while len(self._completed) > self.max_completed:
-                self._completed.popitem(last=False)
-            if entry is not None:
-                entry.status = UpdateStatus.COMPLETED
-                entry.event.set()
+        entry = self._in_flight.pop(update_id, None)
+        self._completed[update_id] = None
+        self._completed.move_to_end(update_id)
+        while len(self._completed) > self.max_completed:
+            self._completed.popitem(last=False)
+        if entry is not None:
+            entry.status = UpdateStatus.COMPLETED
+            entry.event.set()
 
     async def fail(self, update_id: int) -> None:
         """Mark update_id as failed without caching completion, waking waiting duplicates."""
-        async with self._lock:
-            entry = self._in_flight.pop(update_id, None)
-            if entry is not None:
-                entry.status = UpdateStatus.FAILED
-                entry.event.set()
+        entry = self._in_flight.pop(update_id, None)
+        if entry is not None:
+            entry.status = UpdateStatus.FAILED
+            entry.event.set()

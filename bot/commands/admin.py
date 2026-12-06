@@ -23,7 +23,9 @@ async def admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     user = update.effective_user
     chat = update.effective_chat
-    policy = config.get_access_policy()
+    bot_data = getattr(context, "bot_data", None)
+    settings = bot_data.get("settings") if isinstance(bot_data, dict) else None
+    policy = settings.access_policy if settings is not None else config.get_access_policy()
     allowed, denial = policy.can_view_admin_stats(
         user.id if user else None,
         str(chat.type) if chat and chat.type else None,

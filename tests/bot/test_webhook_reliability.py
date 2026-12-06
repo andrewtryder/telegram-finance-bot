@@ -377,3 +377,45 @@ def test_rate_limiter_expensive_command_and_bounded_eviction():
     assert len(limiter._user_last) <= 2
     assert len(limiter._chat_history) <= 2
     assert RATE_LIMITER is not None
+
+
+@pytest.mark.asyncio
+async def test_ptb_webhook_records_duplicate_metric_and_shutdown_readiness():
+    from bot.webhook import READY_STATE_KEY
+    from finance_core.infrastructure import MetricsRegistry
+
+    metrics = MetricsRegistry(scope="process-local")
+    application = MagicMock()
+    application.bot_data = {"metrics": metrics}
+    application.process_update = AsyncMock()
+    server = create_server(application, "secret")
+    async with TestClient(TestServer(server)) as client:
+        headers = {"X-Telegram-Bot-Api-Secret-Token": "secret"}
+        assert (await client.post("/webhook", json={"update_id": 404}, headers=headers)).status == 200
+        dup = await client.post("/webhook", json={"update_id": 404}, headers=headers)
+        assert dup.status == 200
+        assert (await dup.json())["duplicate"] is True
+        assert metrics.snapshot()["duplicates_total"] == 1
+
+        assert (await client.get("/ready")).status == 200
+        server[READY_STATE_KEY]["ready"] = False
+        assert (await client.get("/ready")).status == 503
+
+
+@pytest.mark.asyncio
+async def test_deliver_ptb_response_photo_fallback_and_network_error():
+    from telegram.error import BadRequest
+
+    from bot.commands._adapter import _deliver_ptb_response
+    from finance_core.domain import CommandResponse
+
+    msg = AsyncMock()
+    msg.reply_photo = AsyncMock(side_effect=BadRequest("Image_process_failed"))
+    msg.reply_text = AsyncMock()
+    await _deliver_ptb_response(msg, CommandResponse(image_png=b"png", caption="AAPL · 1mo"))
+    msg.reply_text.assert_awaited_once_with("AAPL · 1mo")
+
+    msg2 = AsyncMock()
+    msg2.reply_photo = AsyncMock(side_effect=NetworkError("transient"))
+    with pytest.raises(NetworkError):
+        await _deliver_ptb_response(msg2, CommandResponse(image_png=b"png", caption="AAPL · 1mo"))

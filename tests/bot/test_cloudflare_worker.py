@@ -9,6 +9,7 @@ import pytest
 
 from cloudflare.providers import YahooHTTPProvider
 from cloudflare.webhook import (
+    CACHE,
     PROVIDER,
     RATE_LIMITER,
     UPDATE_DEDUPLICATOR,
@@ -40,10 +41,12 @@ class MockRequest:
 def clean_recent_updates():
     UPDATE_DEDUPLICATOR.clear()
     RATE_LIMITER.clear()
+    CACHE.clear()
     PROVIDER.clear_caches()
     yield
     UPDATE_DEDUPLICATOR.clear()
     RATE_LIMITER.clear()
+    CACHE.clear()
     PROVIDER.clear_caches()
 
 

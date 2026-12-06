@@ -19,7 +19,7 @@ from cloudflare.telegram_client import (
 from cloudflare.telegram_client import timed_fetch as _client_timed_fetch
 from finance_core.commands import CommandDispatcher, parse_command_text
 from finance_core.domain import CommandRequest, CommandResponse
-from finance_core.infrastructure import AcquireResult, MetricsRegistry, UpdateDeduplicator
+from finance_core.infrastructure import AcquireResult, AsyncTTLCache, MetricsRegistry, UpdateDeduplicator
 from finance_core.security import AccessConfigError, AccessPolicy, RateLimiter, redact_secrets, redact_url
 
 try:
@@ -48,6 +48,7 @@ except ImportError:
 
 
 METRICS_REGISTRY = MetricsRegistry(scope="isolate-local")
+CACHE = AsyncTTLCache(maxsize=200, default_ttl=45.0, metrics=METRICS_REGISTRY)
 UPDATE_DEDUPLICATOR = UpdateDeduplicator(max_completed=1000, wait_timeout=10.0)
 recent_updates = UPDATE_DEDUPLICATOR.completed
 # Isolate-local rate limiter (independent of authorization; does not span isolates)
@@ -107,6 +108,7 @@ def _build_dispatcher(policy: AccessPolicy, *, enforce_guards: bool = False) -> 
         runtime_label="Cloudflare Python Worker",
         provider_name="yahoo",
         enforce_guards=enforce_guards,
+        cache=CACHE,
     )
 
 
@@ -201,6 +203,7 @@ async def handle_request(request: Any, env: Any) -> Response:
 
     outcome = await UPDATE_DEDUPLICATOR.acquire(update_id)
     if outcome == AcquireResult.DUPLICATE_COMPLETED:
+        METRICS_REGISTRY.record_duplicate()
         return Response.json({"ok": True, "duplicate": True})
     if outcome in (AcquireResult.DUPLICATE_FAILED, AcquireResult.DUPLICATE_TIMEOUT):
         return Response("Service unavailable", status=503)

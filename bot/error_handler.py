@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from telegram import Update
 from telegram.error import Conflict, NetworkError, RetryAfter
 from telegram.ext import ContextTypes
@@ -25,8 +27,23 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
         )
         return
 
-    secrets = (TELEGRAM_BOT_TOKEN, HONEYBADGER_API_KEY)
     bot_data = getattr(context, "bot_data", None)
+    secret_candidates: list[str | None] = [
+        TELEGRAM_BOT_TOKEN,
+        HONEYBADGER_API_KEY,
+        os.getenv("TELEGRAM_WEBHOOK_SECRET"),
+    ]
+    if isinstance(bot_data, dict):
+        settings = bot_data.get("settings")
+        if settings is not None:
+            secret_candidates.extend(
+                [
+                    getattr(settings, "telegram_bot_token", None),
+                    getattr(settings, "honeybadger_api_key", None),
+                    getattr(settings, "telegram_webhook_secret", None),
+                ]
+            )
+    secrets = tuple(secret_candidates)
     failures = bot_data.get("_update_failures") if isinstance(bot_data, dict) else None
 
     def _mark_transient_failure() -> None:
@@ -44,7 +61,11 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
     if isinstance(context.error, (NetworkError, RetryAfter)):
         _mark_transient_failure()
 
-    record_error()
+    metrics = bot_data.get("metrics") if isinstance(bot_data, dict) else None
+    if metrics is not None:
+        metrics.record_error()
+    else:
+        record_error()
     logger.error(
         "Exception occurred while handling an update: %s",
         redact_secrets(str(context.error), secrets) if context.error else "unknown",

@@ -42,8 +42,10 @@ async def post_init(application) -> None:
 
 
 async def post_shutdown(application) -> None:
-    data = snapshot()
-    logger.info(f"metrics_snapshot_shutdown {data}")
+    bot_data = getattr(application, "bot_data", None)
+    metrics = bot_data.get("metrics") if isinstance(bot_data, dict) else None
+    data = metrics.snapshot() if metrics is not None else snapshot()
+    logger.info("metrics_snapshot_shutdown %s", data)
 
 
 def register_handlers(application):
@@ -87,7 +89,10 @@ def main():
         logger.error("bot.main only supports BOT_MODE=polling (got %s)", settings.bot_mode)
         sys.exit(1)
 
-    init_honeybadger()
+    for warning in settings.access_policy.warnings:
+        logger.warning("%s", warning)
+
+    init_honeybadger(api_key=settings.honeybadger_api_key, environment=settings.honeybadger_environment)
 
     application = (
         ApplicationBuilder()
@@ -98,6 +103,9 @@ def main():
     )
     application.bot_data["provider"] = container.provider
     application.bot_data["settings"] = settings
+    application.bot_data["cache"] = container.cache
+    application.bot_data["rate_limiter"] = container.rate_limiter
+    application.bot_data["metrics"] = container.metrics
     register_handlers(application)
 
     logger.info("Starting bot (drop_pending_updates=%s)... Waiting for commands.", settings.drop_pending_updates)

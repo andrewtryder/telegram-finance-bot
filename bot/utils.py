@@ -41,6 +41,7 @@ def command_guard(func):
 
     @wraps(func)
     async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE, *args, **kwargs):
+        from bot.metrics import _REGISTRY as BOT_METRICS_REGISTRY
         from bot.metrics import record_command
 
         message = update.effective_message
@@ -48,13 +49,19 @@ def command_guard(func):
             logger.warning("Ignoring %s update without an effective message", func.__name__)
             return
 
-        try:
-            allowed_override = ALLOWED_CHAT_IDS if ALLOWED_CHAT_IDS is not config.ALLOWED_CHAT_IDS else None
-            policy = config.get_access_policy(allowed_override=allowed_override)
-        except AccessConfigError as exc:
-            logger.error("Access policy invalid during %s: %s", func.__name__, exc)
-            await message.reply_text("Access denied. Bot access configuration is invalid.")
-            return
+        bot_data = getattr(context, "bot_data", None)
+        has_bot_data = isinstance(bot_data, dict)
+        settings = bot_data.get("settings") if has_bot_data else None
+        if settings is not None:
+            policy = settings.access_policy
+        else:
+            try:
+                allowed_override = ALLOWED_CHAT_IDS if ALLOWED_CHAT_IDS is not config.ALLOWED_CHAT_IDS else None
+                policy = config.get_access_policy(allowed_override=allowed_override)
+            except AccessConfigError as exc:
+                logger.error("Access policy invalid during %s: %s", func.__name__, exc)
+                await message.reply_text("Access denied. Bot access configuration is invalid.")
+                return
 
         if not update.effective_chat or not update.effective_user:
             logger.warning("Ignoring %s update without effective chat or user", func.__name__)
@@ -69,14 +76,24 @@ def command_guard(func):
             await message.reply_text("Access denied. This bot is private.")
             return
 
+        limiter = bot_data.get("rate_limiter", RATE_LIMITER) if has_bot_data else RATE_LIMITER
+        metrics = bot_data.get("metrics") if has_bot_data else None
+
         # 2. Enforce rate limiting independently of authorization (applies in both public & private modes)
-        rate_result = RATE_LIMITER.check(chat_id, user_id, command=func.__name__)
+        rate_result = limiter.check(chat_id, user_id, command=func.__name__)
         if not rate_result.allowed:
             logger.warning("Rate limit hit in chat_type=%s (%s)", update.effective_chat.type, rate_result.reason)
+            if metrics is not None:
+                metrics.record_rate_limited()
+            else:
+                BOT_METRICS_REGISTRY.record_rate_limited()
             await message.reply_text("Too many requests. Please wait a moment.")
             return
 
-        record_command(func.__name__)
+        if metrics is not None:
+            metrics.record_command(func.__name__)
+        else:
+            record_command(func.__name__)
         return await func(update, context, *args, **kwargs)
 
     return wrapper

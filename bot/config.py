@@ -25,7 +25,11 @@ def _configure_logging() -> logging.Logger:
     return configure_logging(
         level=level,
         log_format=fmt,
-        secrets=(os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("HONEYBADGER_API_KEY")),
+        secrets=(
+            os.getenv("TELEGRAM_BOT_TOKEN"),
+            os.getenv("HONEYBADGER_API_KEY"),
+            os.getenv("TELEGRAM_WEBHOOK_SECRET"),
+        ),
         logger_name="bot",
     )
 
@@ -132,19 +136,24 @@ INDEX_MAPPING = {"^GSPC": "S&P 500", "^DJI": "Dow Jones", "^IXIC": "Nasdaq"}
 FUTURES_MAPPING = {"ES=F": "S&P 500 Futures", "NQ=F": "Nasdaq 100 Futures", "YM=F": "Dow Futures"}
 
 
-def init_honeybadger() -> bool:
+_UNSET = object()
+
+
+def init_honeybadger(api_key: object = _UNSET, environment: object = _UNSET) -> bool:
     """Configure Honeybadger when an API key is present. Returns True if enabled."""
-    if not HONEYBADGER_API_KEY:
+    key = HONEYBADGER_API_KEY if api_key is _UNSET else api_key
+    env_name = HONEYBADGER_ENVIRONMENT if environment is _UNSET else (environment or "development")
+    if not key:
         logger.info("HONEYBADGER_API_KEY not set; error reporting disabled.")
         return False
 
     from honeybadger import honeybadger
 
     honeybadger.configure(
-        api_key=HONEYBADGER_API_KEY,
-        environment=HONEYBADGER_ENVIRONMENT,
+        api_key=key,
+        environment=env_name,
     )
-    logger.info(f"Honeybadger enabled (environment={HONEYBADGER_ENVIRONMENT}).")
+    logger.info("Honeybadger enabled (environment=%s).", env_name)
     return True
 
 
@@ -209,10 +218,11 @@ def notify_honeybadger(error: BaseException | None, **context) -> None:
     try:
         from honeybadger import honeybadger
 
-        secrets = (TELEGRAM_BOT_TOKEN, HONEYBADGER_API_KEY)
+        secrets = (TELEGRAM_BOT_TOKEN, HONEYBADGER_API_KEY, os.getenv("TELEGRAM_WEBHOOK_SECRET"))
         sanitized_context = {k: redact_secrets(v, secrets) if isinstance(v, str) else v for k, v in context.items()}
         honeybadger.notify(error, context=sanitized_context or None)
     except Exception as e:
         logger.error(
-            "Failed to notify Honeybadger: %s", redact_secrets(str(e), (TELEGRAM_BOT_TOKEN, HONEYBADGER_API_KEY))
+            "Failed to notify Honeybadger: %s",
+            redact_secrets(str(e), (TELEGRAM_BOT_TOKEN, HONEYBADGER_API_KEY, os.getenv("TELEGRAM_WEBHOOK_SECRET"))),
         )

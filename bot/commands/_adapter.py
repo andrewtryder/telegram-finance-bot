@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from telegram import ReplyKeyboardRemove, Update
 from telegram.constants import ChatAction
+from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
 from bot import config
@@ -58,14 +59,23 @@ async def dispatch_ptb_command(
         user_first_name=user.first_name if user and user.first_name else "there",
     )
 
+    bot_data = getattr(context, "bot_data", None)
+    is_dict = isinstance(bot_data, dict)
+    settings = bot_data.get("settings") if is_dict else None
+    policy = settings.access_policy if settings is not None else config.get_access_policy()
+    cache = bot_data.get("cache") if is_dict else None
+    rate_limiter = bot_data.get("rate_limiter", RATE_LIMITER) if is_dict else RATE_LIMITER
+    metrics = bot_data.get("metrics", BOT_METRICS_REGISTRY) if is_dict else BOT_METRICS_REGISTRY
+
     dispatcher = CommandDispatcher(
         provider=get_provider(context),
-        access_policy=config.get_access_policy(),
-        rate_limiter=RATE_LIMITER,
-        metrics=BOT_METRICS_REGISTRY,
+        access_policy=policy,
+        rate_limiter=rate_limiter,
+        metrics=metrics,
         runtime_label="Python",
         provider_name="yfinance",
         enforce_guards=enforce_guards,
+        cache=cache,
     )
     resp: CommandResponse = await dispatcher.dispatch(req)
     await _deliver_ptb_response(message, resp)
@@ -73,7 +83,12 @@ async def dispatch_ptb_command(
 
 async def _deliver_ptb_response(message, resp: CommandResponse) -> None:
     if resp.image_png is not None:
-        await message.reply_photo(photo=resp.image_png, caption=resp.caption or "")
+        caption = resp.caption or "Chart generated."
+        try:
+            await message.reply_photo(photo=resp.image_png, caption=resp.caption or "")
+        except BadRequest as exc:
+            logger.warning("Failed to send photo (%s). Falling back to text caption.", type(exc).__name__)
+            await message.reply_text(caption)
         return
     if resp.text is None:
         return

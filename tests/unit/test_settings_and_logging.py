@@ -129,3 +129,102 @@ def test_bot_main_and_webhook_exit_nonzero_on_missing_token(tmp_path):
             timeout=10,
         )
         assert proc.returncode != 0
+
+
+@pytest.mark.asyncio
+async def test_ptb_di_container_cache_ttl_rate_limiter_and_admin_policy():
+    from bot.commands import admin, stock
+    from finance_core.infrastructure import AsyncTTLCache
+    from tests.conftest import FakeClock, FakeMarketDataProvider, make_sample_quote, make_telegram_update
+
+    clock = FakeClock()
+    settings = Settings.from_mapping(
+        {
+            "TELEGRAM_BOT_TOKEN": "123:tok",
+            "ACCESS_MODE": "private",
+            "ALLOWED_CHAT_IDS": "12345",
+            "ADMIN_USER_IDS": "67890",
+            "CACHE_TTL_SECONDS": "120",
+            "RATE_LIMIT_COOLDOWN": "5.0",
+        }
+    )
+    provider = FakeMarketDataProvider(quotes={"AAPL": make_sample_quote("AAPL")})
+    metrics = MetricsRegistry(scope="process-local")
+    cache = AsyncTTLCache(
+        maxsize=settings.cache_maxsize,
+        default_ttl=settings.cache_ttl_seconds,
+        clock=clock.monotonic,
+        metrics=metrics,
+    )
+    limiter = RateLimiter(user_cooldown=settings.rate_limit_cooldown, clock=clock.monotonic)
+    bot_data = {
+        "provider": provider,
+        "settings": settings,
+        "cache": cache,
+        "rate_limiter": limiter,
+        "metrics": metrics,
+    }
+
+    # 1. First /stock call misses cache and hits provider once
+    u1, c1 = make_telegram_update("/stock AAPL")
+    c1.bot_data = bot_data
+    await stock(u1, c1)
+    assert len(provider.calls) == 1
+    assert "Apple Inc." in u1.effective_message.reply_text.await_args.args[0]
+
+    # 2. Second /stock within 5s cooldown is rate-limited using container RateLimiter + MetricsRegistry
+    u2, c2 = make_telegram_update("/stock AAPL")
+    c2.bot_data = bot_data
+    await stock(u2, c2)
+    assert "Too many requests" in u2.effective_message.reply_text.await_args.args[0]
+    assert metrics.snapshot()["rate_limited_total"] == 1
+
+    # 3. Advance past cooldown (6s) but well before 120s CACHE_TTL_SECONDS -> cache hit!
+    clock.advance(6.0)
+    u3, c3 = make_telegram_update("/stock AAPL")
+    c3.bot_data = bot_data
+    await stock(u3, c3)
+    assert len(provider.calls) == 1
+    snap = metrics.snapshot()
+    assert snap["cache_hits"] == 1
+    assert snap["cache_misses"] == 1
+
+    # 4. /admin stats uses bot_data["settings"].access_policy & bot_data["metrics"]
+    clock.advance(6.0)
+    ua, ca = make_telegram_update("/admin stats")
+    ca.bot_data = bot_data
+    await admin(ua, ca)
+    admin_reply = ua.effective_message.reply_text.await_args.args[0]
+    assert "stock: 2" in admin_reply
+
+
+@pytest.mark.asyncio
+async def test_webhook_secret_redacted_in_error_handler_and_honeybadger(monkeypatch):
+    from unittest.mock import patch
+
+    from telegram.ext import ContextTypes
+
+    from bot import config
+    from bot.error_handler import error_handler
+
+    monkeypatch.setattr(config, "HONEYBADGER_API_KEY", "hb_secret_key")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "wh_super_secret_123")
+    ctx = MagicMock(spec=ContextTypes.DEFAULT_TYPE)
+    ctx.error = RuntimeError("leak wh_super_secret_123")
+    ctx.bot_data = {}
+
+    with (
+        patch("bot.error_handler.notify_honeybadger") as notify,
+        patch("bot.error_handler.logger") as err_logger,
+    ):
+        await error_handler(None, ctx)
+        logged_msg = err_logger.error.call_args.args[1]
+        assert "wh_super_secret_123" not in logged_msg
+        notify.assert_called_once()
+
+    mock_hb = MagicMock()
+    with patch("honeybadger.honeybadger", mock_hb):
+        config.notify_honeybadger(RuntimeError("boom"), detail="token wh_super_secret_123")
+        sent_ctx = mock_hb.notify.call_args.kwargs["context"]
+        assert "wh_super_secret_123" not in sent_ctx["detail"]
+        assert "<redacted>" in sent_ctx["detail"]
