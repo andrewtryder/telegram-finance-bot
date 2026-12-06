@@ -1,0 +1,67 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "USD",
+          "symbol": "AAPL",
+          "exchangeName": "NMS",
+          "fullExchangeName": "NasdaqGS",
+          "instrumentType": "EQUITY",
+          "timezone": "EST",
+          "exchangeTimezoneName": "America/New_York",
+          "regularMarketPrice": 195.5,
+          "chartPreviousClose": 192.0,
+          "previousClose": 192.0,
+          "regularMarketDayHigh": 196.8,
+          "regularMarketDayLow": 193.1,
+          "fiftyTwoWeekHigh": 210.0,
+          "fiftyTwoWeekLow": 155.0,
+          "regularMarketVolume": 45200000,
+          "regularMarketTime": 1730926800,
+          "marketState": "REGULAR",
+          "shortName": "Apple Inc.",
+          "currentTradingPeriod": {
+            "pre": {"start": 1730883600, "end": 1730903400},
+            "regular": {"start": 1730903400, "end": 1730926800},
+            "post": {"start": 1730926800, "end": 1730941200}
+          }
+        },
+        "timestamp": [1730903400, 1730907000, 1730910600, 1730914200, 1730917800],
+        "indicators": {
+          "quote": [
+            {
+              "open": [193.5, 194.0, 194.8, 195.1, 195.3],
+              "close": [194.0, 194.8, 195.1, 195.3, 195.5]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "quoteSummary": {
+    "result": [
+      {
+        "price": {
+          "shortName": "Apple Inc.",
+          "currency": "USD",
+          "marketCap": {"raw": 3000000000000}
+        },
+        "assetProfile": {
+          "sector": "Technology",
+          "industry": "Consumer Electronics",
+          "longBusinessSummary": "Apple Inc. designs, manufactures, and markets smartphones, personal computers, tablets, wearables, and accessories worldwide.",
+          "website": "https://www.apple.com"
+        },
+        "summaryDetail": {
+          "fiftyTwoWeekLow": {"raw": 155.0},
+          "fiftyTwoWeekHigh": {"raw": 210.0},
+          "trailingPE": {"raw": 31.25},
+          "dividendYield": {"raw": 0.0052},
+          "averageVolume": {"raw": 52000000},
+          "marketCap": {"raw": 3000000000000}
+        }
+      }
+    ]
+  }
+}

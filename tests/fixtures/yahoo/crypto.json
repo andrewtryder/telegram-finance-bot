@@ -1,0 +1,54 @@
+{
+  "btc_usd": {
+    "chart": {
+      "result": [
+        {
+          "meta": {
+            "currency": "USD",
+            "symbol": "BTC-USD",
+            "exchangeName": "CCC",
+            "instrumentType": "CRYPTOCURRENCY",
+            "regularMarketPrice": 89500.0,
+            "chartPreviousClose": 88000.0,
+            "previousClose": 88000.0,
+            "regularMarketDayHigh": 90100.0,
+            "regularMarketDayLow": 87500.0,
+            "fiftyTwoWeekHigh": 95000.0,
+            "fiftyTwoWeekLow": 40000.0,
+            "regularMarketVolume": 35000000000,
+            "regularMarketTime": 1730926800,
+            "marketState": "REGULAR",
+            "shortName": "Bitcoin USD"
+          },
+          "timestamp": [1730923200, 1730926800],
+          "indicators": {"quote": [{"open": [88100.0, 89200.0], "close": [89200.0, 89500.0]}]}
+        }
+      ]
+    }
+  },
+  "eth_eur": {
+    "chart": {
+      "result": [
+        {
+          "meta": {
+            "currency": "EUR",
+            "symbol": "ETH-EUR",
+            "exchangeName": "CCC",
+            "instrumentType": "CRYPTOCURRENCY",
+            "regularMarketPrice": 2850.0,
+            "chartPreviousClose": 2800.0,
+            "previousClose": 2800.0,
+            "regularMarketDayHigh": 2900.0,
+            "regularMarketDayLow": 2780.0,
+            "regularMarketVolume": 12000000000,
+            "regularMarketTime": 1730926800,
+            "marketState": "REGULAR",
+            "shortName": "Ethereum EUR"
+          },
+          "timestamp": [1730923200, 1730926800],
+          "indicators": {"quote": [{"open": [2810.0, 2840.0], "close": [2840.0, 2850.0]}]}
+        }
+      ]
+    }
+  }
+}

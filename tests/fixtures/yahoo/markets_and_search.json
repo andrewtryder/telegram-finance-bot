@@ -1,0 +1,60 @@
+{
+  "sp500": {
+    "chart": {
+      "result": [
+        {
+          "meta": {
+            "currency": "USD",
+            "symbol": "^GSPC",
+            "exchangeName": "SNP",
+            "instrumentType": "INDEX",
+            "regularMarketPrice": 5920.25,
+            "chartPreviousClose": 5900.0,
+            "previousClose": 5900.0,
+            "regularMarketDayHigh": 5935.0,
+            "regularMarketDayLow": 5895.0,
+            "fiftyTwoWeekHigh": 6000.0,
+            "fiftyTwoWeekLow": 4500.0,
+            "regularMarketTime": 1730926800,
+            "marketState": "REGULAR",
+            "shortName": "S&P 500"
+          },
+          "timestamp": [1730923200, 1730926800],
+          "indicators": {"quote": [{"open": [5902.0, 5915.0], "close": [5915.0, 5920.25]}]}
+        }
+      ]
+    }
+  },
+  "es_f": {
+    "chart": {
+      "result": [
+        {
+          "meta": {
+            "currency": "USD",
+            "symbol": "ES=F",
+            "exchangeName": "CME",
+            "instrumentType": "FUTURE",
+            "regularMarketPrice": 5945.0,
+            "chartPreviousClose": 5930.0,
+            "previousClose": 5930.0,
+            "regularMarketTime": 1730926800,
+            "marketState": "REGULAR",
+            "shortName": "E-Mini S&P 500"
+          },
+          "timestamp": [1730923200, 1730926800],
+          "indicators": {"quote": [{"open": [5931.0, 5940.0], "close": [5940.0, 5945.0]}]}
+        }
+      ]
+    }
+  },
+  "search": {
+    "quotes": [
+      {"symbol": "AAPL", "shortname": "Apple Inc.", "exchDisp": "NASDAQ", "typeDisp": "Equity", "quoteType": "EQUITY"},
+      {"symbol": "APLE", "shortname": "Apple Hospitality REIT", "exchDisp": "NYSE", "typeDisp": "Equity", "quoteType": "EQUITY"}
+    ],
+    "news": [
+      {"title": "Apple Unveils New Hardware", "link": "https://finance.yahoo.com/news/apple-123.html"},
+      {"title": "Invalid Scheme Headline", "link": "javascript:alert(1)"}
+    ]
+  }
+}

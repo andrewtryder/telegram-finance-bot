@@ -24,6 +24,7 @@ dev = [
     "ruff",
     "pre-commit",
     "pillow",
+    "pytest-cov>=7.1.0",
 ]
 
 [tool.uv]
