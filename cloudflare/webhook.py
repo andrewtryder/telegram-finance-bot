@@ -6,12 +6,10 @@ import decimal
 import hmac
 import html
 import json
-import math
 import re
 import secrets
 import time
 import urllib.parse
-import zoneinfo
 from collections import OrderedDict
 from typing import Any, Optional
 
@@ -20,7 +18,20 @@ try:
 except ImportError:
     from cloudflare.chart import render_chart
 
-from finance_core.infrastructure import AcquireResult, UpdateDeduplicator
+from finance_core.domain import (
+    COMMON_CRYPTO_BASES,
+    format_et_time,
+    infer_market_session,
+    is_post_market_closed_valid,
+    is_post_market_fresh,
+    is_pre_market_fresh,
+    to_finite_float,
+    to_yfinance_crypto,
+    to_yfinance_stock,
+    validate_crypto_symbol,
+    validate_stock_ticker,
+)
+from finance_core.infrastructure import AcquireResult, MetricsRegistry, UpdateDeduplicator
 from finance_core.security import (
     AccessConfigError,
     AccessPolicy,
@@ -57,28 +68,14 @@ except ImportError:
             return str(self.body)
 
 
-try:
-    EASTERN_TZ = zoneinfo.ZoneInfo("America/New_York")
-except Exception:
-    EASTERN_TZ = datetime.timezone.utc
-
 COMMANDS = "/stock /stockinfo /stocknews /marketcap /crypto /indices /search /compare /chart /admin"
 KNOWN_COMMANDS = set(("start help indicies alert watchlist " + COMMANDS.replace("/", "")).split(" "))
 UNAVAILABLE: set[str] = set()
-CRYPTO_BASES = set(
-    (
-        "BTC ETH SOL XRP DOGE ADA AVAX DOT LINK ATOM LTC BCH UNI AAVE PEPE SHIB "
-        "TON TRX NEAR APT SUI SEI ARB OP FIL ICP HBAR ALGO XLM VET XMR ETC"
-    ).split()
-)
+CRYPTO_BASES = set(COMMON_CRYPTO_BASES)
 SYMBOL_PATTERN = re.compile(r"^[A-Z0-9^.=/-]{1,24}$")
 DIVIDER = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄"
 
-metrics = {
-    "commands": {},
-    "errors": 0,
-    "provider_errors": 0,
-}
+METRICS_REGISTRY = MetricsRegistry(scope="isolate-local")
 UPDATE_DEDUPLICATOR = UpdateDeduplicator(max_completed=1000, wait_timeout=10.0)
 recent_updates = UPDATE_DEDUPLICATOR.completed
 # Isolate-local rate limiter (independent of authorization; does not span isolates)
@@ -104,136 +101,6 @@ def _cache_get(cache: OrderedDict, key: Any) -> Optional[Any]:
         return None
     cache.move_to_end(key)
     return data
-
-
-def format_et_time(epoch_seconds: int | float | None) -> str:
-    """Format Unix epoch timestamp into US Eastern Time with calendar date (e.g. Nov 6, 8:42 AM ET)."""
-    if not epoch_seconds:
-        return ""
-    try:
-        dt = datetime.datetime.fromtimestamp(epoch_seconds, tz=datetime.timezone.utc).astimezone(EASTERN_TZ)
-        hour = dt.hour % 12 or 12
-        minute = f"{dt.minute:02d}"
-        ampm = "AM" if dt.hour < 12 else "PM"
-        return f"{dt.strftime('%b')} {dt.day}, {hour}:{minute} {ampm} ET"
-    except Exception:
-        return ""
-
-
-def is_pre_market_fresh(
-    pre_price: Optional[float],
-    pre_time: Optional[float],
-    reg_time: Optional[float] = None,
-    now_dt: Optional[datetime.datetime] = None,
-) -> bool:
-    """Validate that pre-market quote is fresh and belongs to today's active session.
-
-    Rejects missing pre_time, trades from prior days (e.g. Friday pre-market on Monday morning),
-    trades outside the 04:00-09:30 ET window, and quotes after regular market traded today.
-    """
-    if pre_price is None or pre_price <= 0:
-        return False
-    if pre_time is None or pre_time <= 0:
-        return False
-    try:
-        if now_dt is None:
-            now_et = datetime.datetime.now(datetime.timezone.utc).astimezone(EASTERN_TZ)
-        elif now_dt.tzinfo is None:
-            now_et = now_dt.replace(tzinfo=EASTERN_TZ)
-        else:
-            now_et = now_dt.astimezone(EASTERN_TZ)
-
-        if now_et.weekday() >= 5:
-            return False
-
-        pre_dt = datetime.datetime.fromtimestamp(pre_time, tz=datetime.timezone.utc).astimezone(EASTERN_TZ)
-        if pre_dt.date() != now_et.date():
-            return False
-
-        pre_tod = (pre_dt.hour, pre_dt.minute)
-        if not ((4, 0) <= pre_tod < (9, 30)):
-            return False
-
-        if pre_dt > now_et + datetime.timedelta(minutes=5):
-            return False
-
-        if reg_time and reg_time > 0:
-            reg_dt = datetime.datetime.fromtimestamp(reg_time, tz=datetime.timezone.utc).astimezone(EASTERN_TZ)
-            if reg_dt.date() == now_et.date() and (reg_dt.hour, reg_dt.minute) >= (9, 30):
-                return False
-
-        return True
-    except Exception:
-        return False
-
-
-def is_post_market_fresh(
-    post_price: Optional[float],
-    post_time: Optional[float],
-    reg_time: Optional[float] = None,
-    now_dt: Optional[datetime.datetime] = None,
-) -> bool:
-    """Validate that after-hours quote is fresh and belongs to today's active session.
-
-    Rejects missing post_time, trades from prior days, trades outside the 16:00-20:00 ET window,
-    and trades older than regular market close.
-    """
-    if post_price is None or post_price <= 0:
-        return False
-    if post_time is None or post_time <= 0:
-        return False
-    try:
-        if now_dt is None:
-            now_et = datetime.datetime.now(datetime.timezone.utc).astimezone(EASTERN_TZ)
-        elif now_dt.tzinfo is None:
-            now_et = now_dt.replace(tzinfo=EASTERN_TZ)
-        else:
-            now_et = now_dt.astimezone(EASTERN_TZ)
-
-        if now_et.weekday() >= 5:
-            return False
-
-        post_dt = datetime.datetime.fromtimestamp(post_time, tz=datetime.timezone.utc).astimezone(EASTERN_TZ)
-        if post_dt.date() != now_et.date():
-            return False
-
-        post_tod = (post_dt.hour, post_dt.minute)
-        if not ((16, 0) <= post_tod <= (20, 5)):
-            return False
-
-        if post_dt > now_et + datetime.timedelta(minutes=5):
-            return False
-
-        if reg_time and reg_time > 0 and post_time < reg_time:
-            return False
-
-        return True
-    except Exception:
-        return False
-
-
-def is_post_market_closed_valid(
-    post_price: Optional[float],
-    post_time: Optional[float],
-    reg_time: Optional[float] = None,
-) -> bool:
-    """Validate that after-hours quote from the latest session is valid to display during closed session."""
-    if post_price is None or post_price <= 0:
-        return False
-    if post_time is None or post_time <= 0:
-        return False
-    try:
-        post_dt = datetime.datetime.fromtimestamp(post_time, tz=datetime.timezone.utc).astimezone(EASTERN_TZ)
-        post_tod = (post_dt.hour, post_dt.minute)
-        if not ((16, 0) <= post_tod <= (20, 15)):
-            return False
-        if reg_time and reg_time > 0:
-            reg_dt = datetime.datetime.fromtimestamp(reg_time, tz=datetime.timezone.utc).astimezone(EASTERN_TZ)
-            if post_dt.date() != reg_dt.date() or post_time < reg_time:
-                return False
-        return True
-    except Exception:
-        return False
 
 
 def _get_env_val(env: Any, key: str, default: str = "") -> str:
@@ -438,22 +305,16 @@ def raw_val(value: Any) -> Any:
 
 
 def to_number(value: Any) -> Optional[float]:
-    if value is None or value == "":
-        return None
-    try:
-        val = float(value)
-        return val if math.isfinite(val) else None
-    except (TypeError, ValueError):
-        return None
+    return to_finite_float(value)
 
 
 def market_symbol(raw: Any, crypto: bool = False, infer_crypto: bool = False) -> Optional[str]:
-    symbol = str(raw or "").upper()
-    if not SYMBOL_PATTERN.match(symbol):
+    symbol = str(raw or "").strip().upper()
+    if not symbol:
         return None
-    if (crypto or (infer_crypto and symbol in CRYPTO_BASES)) and "/" not in symbol and "-" not in symbol:
-        return symbol + "-USD"
-    return symbol.replace("/", "-")
+    if crypto or (infer_crypto and symbol in COMMON_CRYPTO_BASES) or "/" in symbol:
+        return to_yfinance_crypto(symbol) if validate_crypto_symbol(symbol) else None
+    return to_yfinance_stock(symbol) if validate_stock_ticker(symbol) else None
 
 
 async def quote(_env: Any, symbol: str) -> dict:
@@ -616,28 +477,13 @@ def format_quote(q: dict, crypto: bool = False, now_dt: Optional[datetime.dateti
             lines.append("<b>Session:</b> Regular cash index")
     else:
         # Equities: evaluate trading session & extended hours
-        if now_dt is None:
-            now_et = datetime.datetime.now(datetime.timezone.utc).astimezone(EASTERN_TZ)
-        elif now_dt.tzinfo is None:
-            now_et = now_dt.replace(tzinfo=EASTERN_TZ)
-        else:
-            now_et = now_dt.astimezone(EASTERN_TZ)
-
-        state = str(meta.get("marketState") or "").upper()
-        if not state:
-            weekday = now_et.weekday()
-            if weekday >= 5:
-                state = "CLOSED"
-            elif (now_et.hour, now_et.minute) < (4, 0):
-                state = "CLOSED"
-            elif (now_et.hour, now_et.minute) < (9, 30):
-                state = "PRE"
-            elif (now_et.hour, now_et.minute) < (16, 0):
-                state = "REGULAR"
-            elif (now_et.hour, now_et.minute) < (20, 0):
-                state = "POST"
-            else:
-                state = "CLOSED"
+        now_et = now_dt if now_dt is not None else datetime.datetime.now(datetime.timezone.utc)
+        state = infer_market_session(
+            meta.get("marketState"),
+            exchange_timezone=meta.get("exchangeTimezoneName"),
+            symbol=q["symbol"],
+            now_dt=now_et,
+        )
 
         pre_price = to_number(
             raw_val(q.get("preMarketPrice") or meta.get("preMarketPrice") or comp_price.get("preMarketPrice"))
@@ -857,20 +703,7 @@ async def reply_for(command: str, args: list[str], message: dict, env: Any) -> A
             return denial_reason or "Access denied."
         if not args or args[0].lower() != "stats":
             return "Usage: <code>/admin stats</code>"
-        counts = [f"  /{k}: {v}" for k, v in sorted(metrics["commands"].items())]
-        lines = [
-            "📊 <b>Admin Stats</b>",
-            DIVIDER,
-            "<b>Runtime:</b> Cloudflare Python Worker (stateless)",
-            "",
-            "<b>Commands</b>",
-            *(counts if counts else ["  (none yet)"]),
-            "",
-            f"<b>Errors:</b> {metrics['errors']}",
-            "<b>Provider errors</b>",
-            f"  yahoo: {metrics['provider_errors']}" if metrics["provider_errors"] else "  (none)",
-        ]
-        return "\n".join(lines)
+        return METRICS_REGISTRY.format_stats_html(runtime_label="Cloudflare Python Worker", title="Admin Stats")
 
     if command in ("indices", "indicies"):
 
@@ -1180,12 +1013,12 @@ async def handle_request(request: Any, env: Any) -> Response:
                 args_str = text_msg[match.end() :].strip()
                 args = [a for a in args_str.split() if a]
                 if command in KNOWN_COMMANDS:
-                    metrics["commands"][command] = metrics["commands"].get(command, 0) + 1
+                    METRICS_REGISTRY.record_command(command)
                 try:
                     reply_text = await reply_for(command, args, message, env)
                 except Exception as e:
                     print(f"[ERROR] reply_for({command}) raised: {redact_secrets(str(e), (token,))}")
-                    metrics["provider_errors"] += 1
+                    METRICS_REGISTRY.record_provider_error("yahoo")
                     reply_text = "Market data is unavailable right now. Please try again later."
 
         if isinstance(reply_text, dict) and "image" in reply_text:
@@ -1232,7 +1065,8 @@ async def handle_request(request: Any, env: Any) -> Response:
         return Response.json({"ok": True})
     except TelegramDeliveryError as de:
         print(f"[ERROR] Telegram delivery error on update {update_id}: {redact_secrets(str(de), (token,))}")
-        metrics["errors"] += 1
+        METRICS_REGISTRY.record_delivery_error()
+        METRICS_REGISTRY.record_error()
         if de.retryable:
             headers = {"Retry-After": str(int(de.retry_after))} if de.retry_after else None
             return Response("Service unavailable", status=503, headers=headers)
@@ -1241,7 +1075,7 @@ async def handle_request(request: Any, env: Any) -> Response:
         return Response.json({"ok": True, "error": "delivery_error"})
     except Exception as e:
         print(f"[ERROR] Exception processing update {update_id}: {redact_secrets(str(e), (token,))}")
-        metrics["errors"] += 1
+        METRICS_REGISTRY.record_error()
         # Acknowledge non-delivery internal errors so malformed updates do not cause an infinite retry loop
         succeeded = True
         await UPDATE_DEDUPLICATOR.complete(update_id)
