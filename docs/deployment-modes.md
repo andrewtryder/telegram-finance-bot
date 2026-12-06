@@ -219,20 +219,22 @@ PORT=8080
    ```dockerfile
    CMD ["sh", "-c", "case \"${BOT_MODE:-webhook}\" in polling) exec python -m bot.main ;; webhook) exec python -m bot.webhook ;; *) echo 'Invalid BOT_MODE' >&2; exit 1 ;; esac"]
    ```
-   When `BOT_MODE=webhook`, Railway executes `python -m bot.webhook`, starting an `aiohttp` web server on `0.0.0.0:${PORT:-8080}`.
+   When `BOT_MODE=webhook`, Railway executes `python -m bot.webhook` (also configured as `web: python -m bot.webhook` in `Procfile`), starting an `aiohttp` web server on `0.0.0.0:${PORT:-8080}`.
 
 4. **Generate a Public Domain:**
    - Navigate to **Service Settings** $\rightarrow$ **Networking** $\rightarrow$ **Public Networking**.
    - Click **Generate Domain** (e.g. `https://telegram-finance-bot-production.up.railway.app`).
 
-5. **Verify the Health Check:**
+5. **Verify the Health & Readiness Checks:**
    ```bash
    curl -sS https://<your-railway-domain>.up.railway.app/health
+   curl -sS https://<your-railway-domain>.up.railway.app/ready
    ```
-   Expected response:
+   Expected response (`200 OK` when ready):
    ```json
    {"ok": true}
    ```
+   `/ready` verifies webhook runtime configuration (token, webhook secret, and `AccessPolicy`) and returns HTTP `503` if configuration is invalid.
 
 6. **Register the Webhook with Telegram:**
    ```bash
@@ -695,6 +697,8 @@ Switching Railway from Webhook mode to Long Polling mode.
    The management CLI uses `drop_pending_updates: false` by default for both `register` and `remove`. This prevents user commands sent during the transition from being silently discarded.
 5. **Telegram Update Retention Limits:**  
    Telegram retains unacknowledged pending updates on its servers for **up to 24 hours**. If a migration takes longer than 24 hours or an outage persists, Telegram eventually purges older updates.
-6. **Instant Rollback:**  
+6. **Best-Effort Deduplication & Rate Limiting (Stateless Limits):**  
+   Update deduplication and user cooldown rate limiting operate in bounded memory per process or Cloudflare Worker isolate. They prevent duplicate/burst work within an active instance or isolate, but do not span multiple replicas, isolates, or cold restarts.
+7. **Instant Rollback:**  
    If a migration fails or the new target experiences issues, rollback is instantaneous: simply re-register the previously working webhook URL using `bot.manage_webhook register`, or start your backup poller after calling `bot.manage_webhook remove`.
 

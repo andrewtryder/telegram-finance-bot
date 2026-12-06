@@ -43,12 +43,20 @@ jobs:
           uv run --frozen ruff check .
           uv run --frozen ruff format --check .
 
-      - name: Run Tests
+      - name: Run Type Check
+        run: uv run --frozen mypy finance_core/
+
+      - name: Run Tests with Coverage
         run: |
-          uv run --frozen python -m pytest tests/
+          uv run --frozen python -m pytest tests/ --cov=finance_core --cov=bot --cov=cloudflare --cov-branch --cov-fail-under=80 --cov-report=term-missing
 
       - name: Validate Cloudflare Worker Packaging
         run: npx --yes wrangler@4 deploy --dry-run
+
+      - name: Docker Build & Import Smoke Test
+        run: |
+          docker build -t telegram-finance-bot:ci .
+          docker run --rm telegram-finance-bot:ci python -c "import bot.main, bot.webhook, finance_core; print('Docker imports OK')"
 
   # JOB 3: DEPLOYMENT (Only runs on direct pushes or completed merges to main after tests pass)
   deploy:
@@ -106,6 +114,8 @@ jobs:
     needs: test-and-lint
     if: github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'cloudflare'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

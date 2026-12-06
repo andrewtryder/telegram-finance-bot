@@ -12,7 +12,7 @@
 
 A fast, lightweight, and completely **stateless** Telegram finance bot providing real-time and extended-hours stock quotes, major market indices, U.S. market futures, cryptocurrency quotes, symbol search, company fundamentals, news, and charts.
 
-Runs serverless on **Cloudflare Workers Free** (Python runtime, zero ongoing hosting costs) or on **Railway / Docker / local** (webhooks or polling).
+Built around a shared Python 3.12+ standard-library core (`finance_core/`) with thin runtime adapters for **Cloudflare Workers Free** (`cloudflare/`, zero ongoing hosting costs) and **Railway / Docker / local** (`bot/`, webhook by default or polling). See [`docs/architecture.md`](docs/architecture.md) for architecture details.
 
 ![Telegram Financial Bot in action](https://raw.githubusercontent.com/andrewtryder/telegram-finance-bot/main/docs/screenshot.png)
 
@@ -193,17 +193,14 @@ Always ensure the previous instance is stopped before starting a poller.
 
 ## Testing & Verification
 
-Run the complete test suite:
-
-```bash
-uv run pytest
-```
-
-Run linter and formatter checks:
+Run linter, formatter, type check, and tests with branch coverage:
 
 ```bash
 uv run ruff check .
 uv run ruff format --check .
+uv run mypy finance_core/
+uv run pytest --cov=finance_core --cov=bot --cov=cloudflare --cov-branch --cov-report=term-missing
+uv lock --check
 ```
 
 Validate Cloudflare Worker bundling:
@@ -216,7 +213,7 @@ npx --yes wrangler@4 deploy --dry-run
 
 ## CI/CD & Security Analysis
 
-- **Automated Validation:** Every push and pull request runs `pytest`, `ruff check`, `ruff format`, and `wrangler deploy --dry-run`.
+- **Automated Validation:** Every push and pull request runs `ruff check`, `ruff format --check`, `mypy finance_core/`, `pytest` (with `>= 80%` branch+line coverage enforcement), `wrangler deploy --dry-run`, and a Docker build + import smoke test.
 - **Manual Deployments:** Deployments to Cloudflare or Railway are strictly manual via **Workflow Dispatch** (`none`, `cloudflare`, or `railway`). No credentials are committed or required for tests.
 - **CodeQL Analysis:** GitHub CodeQL scans Python and GitHub Actions workflows with zero JavaScript overhead.
 

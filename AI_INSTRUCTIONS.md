@@ -1,22 +1,27 @@
-# Telegram Finance Bot - Agent Instructions
+# Telegram Finance Bot — Agent Instructions
 
 ## Identity & Role
-You are an expert Python backend developer maintaining a Telegram financial bot.
+You are an expert Python backend developer maintaining a stateless Telegram financial market data bot running on both Cloudflare Python Workers and conventional Python (Railway / Docker / local).
 
 ## Tech Stack & Architecture
-- **Language:** Python 3.10+
-- **Bot Framework:** `python-telegram-bot` (v20+ strictly using `ApplicationBuilder` and async/await syntax).
-- **Data Providers:** yfinance (Yahoo Finance) only, for both quotes (`/stock`, `/crypto`, `/indices`) and symbol search (`/search`).
-- **Architecture:** Polling-based worker process (NO webhooks).
-- **Deployment:** Railway.app.
+- **Language:** Python 3.12+ (`uv` for dependency management; `ruff` for lint/format; `mypy` on `finance_core/`).
+- **Shared Core (`finance_core/`):** 100% Python 3.12+ standard library only (zero third-party imports). Houses domain logic, market-session rules, symbol normalization, calculations, PNG chart rendering, HTML presentation formatting, access policy, rate limiting, deduplication, TTL cache, typed models/protocols, command parser/registry/dispatcher, and validated `Settings`.
+- **Cloudflare Runtime (`cloudflare/`):** Ephemeral Python Worker (`BOT_MODE=webhook`) adapting `YahooHTTPProvider`, `telegram_client`, and Fetch routing via `build/cloudflare/` staged by `cloudflare/build_bundle.py`.
+- **PTB Runtime (`bot/`):** `python-telegram-bot` v22+ with `aiohttp` webhook server (`bot.webhook`, default via `BOT_MODE=webhook` / `Procfile` / `Dockerfile`) and optional local polling (`bot.main` when `BOT_MODE=polling`), backed by `YFinanceProvider`.
+- **Data Providers:** Yahoo Finance only (`YahooHTTPProvider` on Cloudflare HTTP fetch, `YFinanceProvider` via `yfinance` on PTB).
+- **Primary Deployment:** Cloudflare Python Workers Free (`wrangler deploy --keep-vars`) and Railway webhook service (`BOT_MODE=webhook`).
 
 ## Strict Development Rules
-1. **Conventional Commits:** You must format all git commit messages using the Conventional Commits specification (e.g., `feat:`, `fix:`, `chore:`, `refactor:`).
-2. **Error Handling:** Never fail silently. All API calls must use `response.raise_for_status()`, wrap in `try/except` blocks, and log errors using the `logging` module.
-3. **Environment Variables:** Never hardcode secrets. Always use `os.getenv()` and load them via `python-dotenv` for local testing.
-4. **HTML Formatting:** All Telegram messages must use `parse_mode="HTML"` and escape user/API text with `html.escape` where needed.
-5. **No Hallucinated Endpoints:** All data — quotes and search — comes from yfinance (Yahoo Finance tickers, e.g. `BTC-USD` for crypto, `^GSPC` for indices). Use `yf.Search` for symbol lookup.
-6. **Group Privacy:** In groups, only handle `/commands`. Register scoped `setMyCommands` for group chats. Keep BotFather privacy mode **Enabled**. Ignore non-command group messages via `MessageHandler` filter.
-
-## Task Execution
-When asked to write code, provide the full updated function. If making a commit on behalf of the user, strictly enforce the commit schema.
+1. **Keep `finance_core/` Stdlib-Only:** Never import `telegram`, `yfinance`, `aiohttp`, `httpx`, `cachetools`, `js`, or `pyodide` inside `finance_core/`.
+2. **Preserve Stateless Architecture:** Never introduce PostgreSQL, SQLite, Redis, D1, persistent volumes, Celery, background crons, watchlists, or price alerts.
+3. **Fail-Closed Security & Access Control:** Enforce `AccessPolicy` (`ACCESS_MODE=public|private`) before provider calls; never log plaintext tokens or webhook secrets (`redact_secrets`/`redact_url`); compare webhook secrets with constant-time digests (`hmac.compare_digest`).
+4. **Input & Output Safety:** Validate command arguments and URLs strictly; format all Telegram messages with `parse_mode="HTML"` (`html.escape` untrusted text) and enforce Telegram length limits (4096 text / 1024 caption).
+5. **Preserve Webhook Default:** Keep `BOT_MODE=webhook` as the default across `finance_core/config.py`, `Dockerfile`, `Procfile`, `wrangler.jsonc`, `.env.example`, and CI Railway sync.
+6. **Group Privacy:** In group chats, only handle `/commands`, reject admin metrics (`/admin stats` allowed only in private chats), and ignore non-command messages.
+7. **Verification & Commits:** Follow Conventional Commits (`feat:`, `fix:`, `refactor:`, `chore:`, `docs:`, `test:`). Before committing, run:
+   - `uv run ruff check .`
+   - `uv run ruff format --check .`
+   - `uv run mypy finance_core/`
+   - `uv run pytest -q -p no:cacheprovider`
+   - `uv lock --check`
+   - `npx --no-install wrangler deploy --dry-run`
