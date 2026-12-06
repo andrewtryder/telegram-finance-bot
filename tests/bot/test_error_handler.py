@@ -20,9 +20,9 @@ async def test_error_handler_skips_honeybadger_for_conflict(mock_context):
     mock_context.error = Conflict("terminated by other getUpdates request")
 
     with (
-        patch("bot.main.notify_honeybadger") as notify,
-        patch("bot.main.record_error") as record,
-        patch("bot.main.logger") as logger,
+        patch("bot.error_handler.notify_honeybadger") as notify,
+        patch("bot.error_handler.record_error") as record,
+        patch("bot.error_handler.logger") as logger,
     ):
         await error_handler(None, mock_context)
 
@@ -39,9 +39,9 @@ async def test_error_handler_skips_honeybadger_for_timed_out(mock_context):
     mock_context.error = TimedOut("Timed out")
 
     with (
-        patch("bot.main.notify_honeybadger") as notify,
-        patch("bot.main.record_error") as record,
-        patch("bot.main.logger") as logger,
+        patch("bot.error_handler.notify_honeybadger") as notify,
+        patch("bot.error_handler.record_error") as record,
+        patch("bot.error_handler.logger") as logger,
     ):
         await error_handler(None, mock_context)
 
@@ -58,9 +58,9 @@ async def test_error_handler_skips_honeybadger_for_httpx_timeout(mock_context):
     mock_context.error = httpx.ReadTimeout("Read timed out")
 
     with (
-        patch("bot.main.notify_honeybadger") as notify,
-        patch("bot.main.record_error") as record,
-        patch("bot.main.logger") as logger,
+        patch("bot.error_handler.notify_honeybadger") as notify,
+        patch("bot.error_handler.record_error") as record,
+        patch("bot.error_handler.logger") as logger,
     ):
         await error_handler(None, mock_context)
 
@@ -78,9 +78,9 @@ async def test_error_handler_skips_honeybadger_for_custom_network_timeout(mock_c
     mock_context.error = NetworkTimeout("connection timed out")
 
     with (
-        patch("bot.main.notify_honeybadger") as notify,
-        patch("bot.main.record_error") as record,
-        patch("bot.main.logger") as logger,
+        patch("bot.error_handler.notify_honeybadger") as notify,
+        patch("bot.error_handler.record_error") as record,
+        patch("bot.error_handler.logger") as logger,
     ):
         await error_handler(None, mock_context)
 
@@ -107,9 +107,9 @@ async def test_error_handler_notifies_honeybadger_for_other_errors(mock_context)
     update.message = None
 
     with (
-        patch("bot.main.notify_honeybadger") as notify,
-        patch("bot.main.record_error") as record,
-        patch("bot.main.logger"),
+        patch("bot.error_handler.notify_honeybadger") as notify,
+        patch("bot.error_handler.record_error") as record,
+        patch("bot.error_handler.logger"),
     ):
         await error_handler(update, mock_context)
 

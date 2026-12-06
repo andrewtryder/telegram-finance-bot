@@ -1,13 +1,15 @@
-from telegram import Update
-from telegram.error import Conflict, NetworkError, RetryAfter
+"""Conventional Python polling entrypoint for local/Docker development."""
+
+import sys
+
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
-    ContextTypes,
     MessageHandler,
     filters,
 )
 
+from bot.bootstrap import build_bot_container
 from bot.commands import (
     _ignore_non_command_group_messages,
     admin,
@@ -24,78 +26,12 @@ from bot.commands import (
     stockinfo,
     stocknews,
 )
-from bot.config import (
-    BOT_MODE,
-    DROP_PENDING_UPDATES,
-    HONEYBADGER_API_KEY,
-    TELEGRAM_BOT_TOKEN,
-    init_honeybadger,
-    is_network_timeout,
-    logger,
-    notify_honeybadger,
-    validate_config,
-)
-from bot.metrics import record_error, snapshot
-from finance_core.security import redact_secrets
+from bot.config import init_honeybadger, logger
+from bot.error_handler import error_handler
+from bot.metrics import snapshot
 
 # Optional: Only ignore text/commands in groups if you didn't enable Privacy Mode
 GROUP_PRIVACY_FILTER = filters.ChatType.GROUPS & ~filters.COMMAND & ~filters.Regex(r"^/")
-
-
-async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Log unexpected exceptions and reply with a generic safe message."""
-    # Another process is long-polling the same token; not actionable as an app bug.
-    if isinstance(context.error, Conflict):
-        logger.warning(
-            "Telegram Conflict: another getUpdates poller is using this bot token. "
-            "Ensure only one instance is running (e.g. stop local bots while Railway is up, "
-            "and keep Railway replicas at 1)."
-        )
-        return
-
-    secrets = (TELEGRAM_BOT_TOKEN, HONEYBADGER_API_KEY)
-    bot_data = getattr(context, "bot_data", None)
-    failures = bot_data.get("_update_failures") if isinstance(bot_data, dict) else None
-
-    def _mark_transient_failure() -> None:
-        if isinstance(update, Update) and isinstance(failures, set):
-            failures.add(update.update_id)
-
-    # Transient network timeouts are normal during long-polling / network requests.
-    if is_network_timeout(context.error):
-        _mark_transient_failure()
-        logger.warning(
-            "Telegram network timeout encountered: %s",
-            redact_secrets(str(context.error), secrets),
-        )
-        return
-
-    if isinstance(context.error, (NetworkError, RetryAfter)):
-        _mark_transient_failure()
-
-    record_error()
-    logger.error(
-        "Exception occurred while handling an update: %s",
-        redact_secrets(str(context.error), secrets) if context.error else "unknown",
-    )
-
-    hb_context = {}
-    if isinstance(update, Update):
-        if update.effective_chat:
-            hb_context["chat_type"] = str(update.effective_chat.type)
-        if update.effective_message and update.effective_message.text:
-            raw_text = update.effective_message.text.strip()
-            if raw_text.startswith("/"):
-                hb_context["command"] = raw_text.split()[0].split("@")[0][:32]
-
-    notify_honeybadger(context.error, **hb_context)
-
-    if isinstance(update, Update) and update.effective_message:
-        try:
-            await update.effective_message.reply_text("An unexpected error occurred. Please try again later.")
-        except Exception as e:
-            _mark_transient_failure()
-            logger.error("Failed to send error message to user: %s", redact_secrets(str(e), secrets))
 
 
 async def post_init(application) -> None:
@@ -140,22 +76,32 @@ def register_handlers(application):
 
 def main():
     """Start the bot in polling mode."""
-    validate_config()
-    if BOT_MODE != "polling":
-        raise RuntimeError("bot.main only supports polling mode")
-    if not TELEGRAM_BOT_TOKEN:
-        logger.error("TELEGRAM_BOT_TOKEN is not set in the environment variables.")
-        return
+    try:
+        container = build_bot_container(require_webhook_secret=False)
+    except ValueError as exc:
+        logger.error("Invalid configuration: %s", exc)
+        sys.exit(1)
+
+    settings = container.settings
+    if settings.bot_mode != "polling":
+        logger.error("bot.main only supports BOT_MODE=polling (got %s)", settings.bot_mode)
+        sys.exit(1)
 
     init_honeybadger()
 
     application = (
-        ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).post_init(post_init).post_shutdown(post_shutdown).build()
+        ApplicationBuilder()
+        .token(settings.telegram_bot_token)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+        .build()
     )
+    application.bot_data["provider"] = container.provider
+    application.bot_data["settings"] = settings
     register_handlers(application)
 
-    logger.info(f"Starting bot (drop_pending_updates={DROP_PENDING_UPDATES})... Waiting for commands.")
-    application.run_polling(drop_pending_updates=DROP_PENDING_UPDATES)
+    logger.info("Starting bot (drop_pending_updates=%s)... Waiting for commands.", settings.drop_pending_updates)
+    application.run_polling(drop_pending_updates=settings.drop_pending_updates)
 
 
 if __name__ == "__main__":

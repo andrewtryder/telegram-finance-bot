@@ -1,18 +1,20 @@
 """Python HTTP webhook transport for local and Railway deployments."""
 
 import hmac
-import os
 import re
+import sys
 
 from aiohttp import web
 from telegram import Update
 from telegram.ext import ApplicationBuilder
 
-from bot.config import BOT_MODE, TELEGRAM_BOT_TOKEN, init_honeybadger, validate_config
+from bot.bootstrap import build_bot_container
+from bot.config import init_honeybadger, logger
 from bot.main import register_handlers
 from finance_core.infrastructure import AcquireResult, UpdateDeduplicator
 
 UPDATE_FAILURES_KEY = "_update_failures"
+READY_STATE_KEY = web.AppKey("ready_state", dict)
 
 
 def create_server(application, secret: str, *, wait_timeout: float = 15.0) -> web.Application:
@@ -20,6 +22,7 @@ def create_server(application, secret: str, *, wait_timeout: float = 15.0) -> we
         raise ValueError("A valid TELEGRAM_WEBHOOK_SECRET is required.")
     server = web.Application(client_max_size=1024 * 1024)
     deduplicator = UpdateDeduplicator(max_completed=10_000, wait_timeout=wait_timeout)
+    server[READY_STATE_KEY] = {"ready": True}
 
     bot_data = getattr(application, "bot_data", None)
     if isinstance(bot_data, dict):
@@ -27,6 +30,11 @@ def create_server(application, secret: str, *, wait_timeout: float = 15.0) -> we
 
     async def health(_request):
         return web.json_response({"ok": True})
+
+    async def ready(_request):
+        if not server[READY_STATE_KEY].get("ready", False):
+            return web.json_response({"ok": False, "ready": False}, status=503)
+        return web.json_response({"ok": True, "ready": True})
 
     async def webhook(request):
         actual = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
@@ -68,32 +76,44 @@ def create_server(application, secret: str, *, wait_timeout: float = 15.0) -> we
                 await deduplicator.fail(update_id)
 
     server.router.add_get("/health", health)
+    server.router.add_get("/ready", ready)
     server.router.add_post("/webhook", webhook)
     return server
 
 
 def main():
-    validate_config()
-    if BOT_MODE != "webhook":
-        raise RuntimeError("bot.webhook requires BOT_MODE=webhook.")
-    if not TELEGRAM_BOT_TOKEN:
-        raise RuntimeError("TELEGRAM_BOT_TOKEN is required.")
+    try:
+        container = build_bot_container(require_webhook_secret=True)
+    except ValueError as exc:
+        logger.error("Invalid configuration: %s", exc)
+        sys.exit(1)
+
+    settings = container.settings
+    if settings.bot_mode != "webhook":
+        logger.error("bot.webhook requires BOT_MODE=webhook (got %s)", settings.bot_mode)
+        sys.exit(1)
+
     init_honeybadger()
-    application = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
+    application = ApplicationBuilder().token(settings.telegram_bot_token).build()
+    application.bot_data["provider"] = container.provider
+    application.bot_data["settings"] = settings
     register_handlers(application)
-    server = create_server(application, os.getenv("TELEGRAM_WEBHOOK_SECRET", ""))
+    server = create_server(application, settings.telegram_webhook_secret)
+    server[READY_STATE_KEY]["ready"] = False
 
     async def startup(_server):
         await application.initialize()
         await application.start()
+        server[READY_STATE_KEY]["ready"] = True
 
     async def cleanup(_server):
+        server[READY_STATE_KEY]["ready"] = False
         await application.stop()
         await application.shutdown()
 
     server.on_startup.append(startup)
     server.on_cleanup.append(cleanup)
-    web.run_app(server, host="0.0.0.0", port=int(os.getenv("PORT", "8080")), access_log=None)
+    web.run_app(server, host="0.0.0.0", port=settings.port, access_log=None)
 
 
 if __name__ == "__main__":

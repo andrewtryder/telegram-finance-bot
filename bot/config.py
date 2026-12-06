@@ -1,48 +1,33 @@
-import json
 import logging
 import os
-from datetime import datetime, timezone
 
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 
+from finance_core.infrastructure import JsonLogFormatter, configure_logging
 from finance_core.security import AccessConfigError, AccessPolicy, redact_secrets
 
-# Load environment variables
-load_dotenv()
+# Load environment variables from CWD .env if present
+_dotenv_path = find_dotenv(usecwd=True)
+if _dotenv_path:
+    load_dotenv(dotenv_path=_dotenv_path)
 
-
-class JsonFormatter(logging.Formatter):
-    """Emit one JSON object per log line for Railway-friendly structured logs."""
-
-    def format(self, record: logging.LogRecord) -> str:
-        payload = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "level": record.levelname,
-            "logger": record.name,
-            "message": record.getMessage(),
-        }
-        if record.exc_info:
-            payload["exc_info"] = self.formatException(record.exc_info)
-        return json.dumps(payload, ensure_ascii=False)
+JsonFormatter = JsonLogFormatter
 
 
 def _configure_logging() -> logging.Logger:
-    level = getattr(logging, os.getenv("LOG_LEVEL", "INFO").upper(), logging.INFO)
+    level = os.getenv("LOG_LEVEL", "INFO").upper()
     log_format_env = os.getenv("LOG_FORMAT", "").lower().strip()
-    use_json = log_format_env == "json" or (not log_format_env and bool(os.getenv("RAILWAY_ENVIRONMENT")))
-
-    root = logging.getLogger()
-    root.handlers.clear()
-    root.setLevel(level)
-    handler = logging.StreamHandler()
-    if use_json:
-        handler.setFormatter(JsonFormatter())
-    else:
-        handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
-    root.addHandler(handler)
-
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    return logging.getLogger("bot")
+    fmt = (
+        "json"
+        if (log_format_env == "json" or (not log_format_env and bool(os.getenv("RAILWAY_ENVIRONMENT"))))
+        else "text"
+    )
+    return configure_logging(
+        level=level,
+        log_format=fmt,
+        secrets=(os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("HONEYBADGER_API_KEY")),
+        logger_name="bot",
+    )
 
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -55,7 +40,6 @@ HONEYBADGER_ENVIRONMENT = os.getenv("HONEYBADGER_ENVIRONMENT") or os.getenv("RAI
 PROVIDER_TIMEOUT = float(os.getenv("PROVIDER_TIMEOUT", "10.0"))
 INITIAL_BACKOFF = float(os.getenv("INITIAL_BACKOFF", "0.5"))
 MAX_SEARCH_LEN = 64
-DATA_DIR = os.getenv("DATA_DIR", "./data")
 
 
 BOT_MODE = os.getenv("BOT_MODE", "webhook").strip().lower()
