@@ -1,6 +1,5 @@
 import asyncio
 import html
-import math
 from datetime import datetime, timezone
 
 import yfinance as yf
@@ -16,8 +15,8 @@ from finance_core.domain import (
     is_post_market_fresh,
     is_pre_market_fresh,
 )
+from finance_core.presentation import format_currency_price, format_volume, render_chart
 
-from .chart import render_chart
 from .config import logger
 
 # Quote cache (yfinance symbol -> info dict)
@@ -121,28 +120,19 @@ async def _get_yfinance_news(symbol: str) -> list:
         return []
 
 
-def _format_price(price, is_crypto: bool) -> str:
-    if price is None:
-        return "N/A"
-    try:
-        price = float(price)
-    except (TypeError, ValueError):
-        return "N/A"
-
-    if is_crypto and price < 1.0:
-        return f"${price:,.4f}"
-    return f"${price:,.2f}"
+def _format_price(price, is_crypto: bool, currency: str | None = "USD", is_index: bool = False) -> str:
+    formatted = format_currency_price(
+        price,
+        currency=currency,
+        is_crypto=is_crypto,
+        is_index=is_index,
+        sub_dollar_precision=is_crypto,
+    )
+    return formatted if formatted is not None else "N/A"
 
 
 def _format_volume(vol) -> str:
-    from .utils import _format_large_number
-
-    if not vol or str(vol).lower() == "nan":
-        return "N/A"
-    try:
-        return _format_large_number(vol).replace("$", "")
-    except Exception:
-        return "N/A"
+    return format_volume(vol)
 
 
 def format_compact_quote(info: dict, display_symbol: str, is_crypto: bool = False) -> str:
@@ -182,9 +172,7 @@ async def get_history_chart_png(yfinance_symbol: str, period: str = "1mo") -> by
         hist = t.history(period=period, interval="1d")
         if hist is None or hist.empty or "Close" not in hist.columns:
             return None
-        closes = [float(x) for x in hist["Close"] if str(x).lower() != "nan" and math.isfinite(float(x))]
-        if len(closes) < 2:
-            return None
+        closes = list(hist["Close"])
         timestamps = [int(ts.timestamp()) for ts in hist.index]
         return render_chart(closes, yfinance_symbol.upper(), period.upper(), timestamps=timestamps)
 

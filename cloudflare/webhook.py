@@ -2,7 +2,6 @@
 
 import asyncio
 import datetime
-import decimal
 import hmac
 import html
 import json
@@ -12,11 +11,6 @@ import time
 import urllib.parse
 from collections import OrderedDict
 from typing import Any, Optional
-
-try:
-    from chart import render_chart
-except ImportError:
-    from cloudflare.chart import render_chart
 
 from finance_core.domain import (
     COMMON_CRYPTO_BASES,
@@ -32,6 +26,14 @@ from finance_core.domain import (
     validate_stock_ticker,
 )
 from finance_core.infrastructure import AcquireResult, MetricsRegistry, UpdateDeduplicator
+from finance_core.presentation import (
+    DIVIDER,
+    format_compact_number,
+    format_currency_price,
+    render_chart,
+    trend_arrow,
+)
+from finance_core.presentation.formatting import format_decimal_number
 from finance_core.security import (
     AccessConfigError,
     AccessPolicy,
@@ -73,7 +75,6 @@ KNOWN_COMMANDS = set(("start help indicies alert watchlist " + COMMANDS.replace(
 UNAVAILABLE: set[str] = set()
 CRYPTO_BASES = set(COMMON_CRYPTO_BASES)
 SYMBOL_PATTERN = re.compile(r"^[A-Z0-9^.=/-]{1,24}$")
-DIVIDER = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄"
 
 METRICS_REGISTRY = MetricsRegistry(scope="isolate-local")
 UPDATE_DEDUPLICATOR = UpdateDeduplicator(max_completed=1000, wait_timeout=10.0)
@@ -399,17 +400,11 @@ async def quote(_env: Any, symbol: str) -> dict:
 
 
 def format_number(value: float, crypto: bool = False) -> str:
-    decimals = 4 if crypto and abs(value) < 1 else 2
-    val = round(decimal.Decimal(str(value)), decimals)
-    parts = f"{val:,.{decimals}f}".split(".")
-    return parts[0] + "." + parts[1]
+    return format_decimal_number(value, sub_dollar_precision=crypto)
 
 
 def format_price(value: Optional[float], currency: Optional[str], crypto: bool = False) -> Optional[str]:
-    if value is None:
-        return None
-    prefix = "$" if currency == "USD" else f"{html.escape(currency)} " if currency else ""
-    return f"{prefix}{format_number(value, crypto)}"
+    return format_currency_price(value, currency=currency, is_crypto=crypto)
 
 
 def change_text(q: dict, crypto: bool = False) -> str:
@@ -420,7 +415,7 @@ def change_text(q: dict, crypto: bool = False) -> str:
     change = price - prev
     pct = (change / prev) * 100
     sign = "+" if change > 0 else "-" if change < 0 else ""
-    arrow = "🔺" if change > 0 else "🔻" if change < 0 else "▪️"
+    arrow = trend_arrow(change)
     currency = q.get("meta", {}).get("currency")
     return f"{arrow} {sign}{format_price(abs(change), currency, crypto)} ({sign}{abs(pct):.2f}%)"
 
@@ -442,13 +437,7 @@ def ranges(q: dict, crypto: bool = False) -> list[str]:
 
 
 def compact_number(value: Any) -> Optional[str]:
-    n = to_number(value)
-    if n is None:
-        return None
-    for threshold, suffix in [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")]:
-        if abs(n) >= threshold:
-            return f"{(n / threshold):.2f}{suffix}"
-    return f"{n:,.2f}"
+    return format_compact_number(value)
 
 
 def format_quote(q: dict, crypto: bool = False, now_dt: Optional[datetime.datetime] = None) -> str:

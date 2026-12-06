@@ -8,6 +8,15 @@ from telegram.ext import ContextTypes
 
 from bot import config
 from bot.config import ALLOWED_CHAT_IDS
+from finance_core.presentation import (
+    DIVIDER as DIVIDER,
+)
+from finance_core.presentation import (
+    format_market_cap,
+    format_market_time_utc,
+    trend_arrow,
+    truncate_text,
+)
 from finance_core.security import AccessConfigError, RateLimiter, validate_http_url
 
 logger = logging.getLogger(__name__)
@@ -92,57 +101,21 @@ def send_action(action):
     return decorator
 
 
-DIVIDER = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄"
-
-
-def _trend_arrow(change: float) -> str:
+def _trend_arrow(change: float | None) -> str:
     """Returns a directional indicator for a price/level change."""
-    if change is None:
-        return "▪️"
-    if change > 0:
-        return "🔺"
-    if change < 0:
-        return "🔻"
-    return "▪️"
+    return trend_arrow(change)
 
 
 def _format_market_time(info: dict) -> str:
-    from datetime import datetime, timezone
-
-    epoch = info.get("regularMarketTime")
-    if not epoch:
-        return ""
-    try:
-        dt = datetime.fromtimestamp(epoch, tz=timezone.utc)
-        return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
-    except Exception as e:
-        logger.error(f"Error formatting time: {e}")
-        return ""
+    return format_market_time_utc(info.get("regularMarketTime"))
 
 
-def _format_large_number(num: float) -> str:
-    if num is None:
-        return "N/A"
-    try:
-        num = float(num)
-        if num >= 1_000_000_000_000:
-            return f"${num / 1_000_000_000_000:.2f}T"
-        elif num >= 1_000_000_000:
-            return f"${num / 1_000_000_000:.2f}B"
-        elif num >= 1_000_000:
-            return f"${num / 1_000_000:.2f}M"
-        else:
-            return f"${num:,.2f}"
-    except (ValueError, TypeError):
-        return "N/A"
+def _format_large_number(num: float | None, currency: str | None = "USD") -> str:
+    return format_market_cap(num, currency=currency)
 
 
-def _truncate_text(text: str, max_length: int = 400) -> str:
-    if not text:
-        return "N/A"
-    if len(text) <= max_length:
-        return text
-    return text[:max_length].rsplit(" ", 1)[0] + "..."
+def _truncate_text(text: str | None, max_length: int = 400) -> str:
+    return truncate_text(text, max_length=max_length)
 
 
 async def execute_provider_call(coro_func, *args, **kwargs):
