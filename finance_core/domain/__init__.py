@@ -1,6 +1,19 @@
 """Shared financial domain logic: symbols, market sessions, and calculations."""
 
 from .calculations import compute_change, normalize_minor_unit, to_finite_float
+from .models import (
+    CommandRequest,
+    CommandResponse,
+    CompanyProfile,
+    HistoricalPrices,
+    HistoryPoint,
+    Instrument,
+    InstrumentType,
+    MarketSession,
+    NewsArticle,
+    Quote,
+    SearchResult,
+)
 from .sessions import (
     EASTERN_TZ,
     format_et_time,
@@ -28,11 +41,22 @@ from .symbols import (
 __all__ = [
     "COMMON_CRYPTO_BASES",
     "CRYPTO_RE",
+    "CommandRequest",
+    "CommandResponse",
+    "CompanyProfile",
     "EASTERN_TZ",
     "FUTURES_MAPPING",
+    "HistoricalPrices",
+    "HistoryPoint",
     "INDEX_MAPPING",
+    "Instrument",
+    "InstrumentType",
     "KNOWN_CRYPTO_QUOTES",
+    "MarketSession",
+    "NewsArticle",
+    "Quote",
     "STOCK_RE",
+    "SearchResult",
     "compute_change",
     "crypto_display_symbol",
     "format_et_time",
