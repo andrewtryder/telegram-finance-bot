@@ -1,10 +1,8 @@
 """Python HTTP webhook transport for local and Railway deployments."""
 
-import asyncio
 import hmac
 import os
 import re
-from collections import OrderedDict
 
 from aiohttp import web
 from telegram import Update
@@ -12,15 +10,20 @@ from telegram.ext import ApplicationBuilder
 
 from bot.config import BOT_MODE, TELEGRAM_BOT_TOKEN, init_honeybadger, validate_config
 from bot.main import register_handlers
+from finance_core.infrastructure import AcquireResult, UpdateDeduplicator
+
+UPDATE_FAILURES_KEY = "_update_failures"
 
 
-def create_server(application, secret: str) -> web.Application:
+def create_server(application, secret: str, *, wait_timeout: float = 15.0) -> web.Application:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", secret):
         raise ValueError("A valid TELEGRAM_WEBHOOK_SECRET is required.")
     server = web.Application(client_max_size=1024 * 1024)
-    seen: OrderedDict[int, None] = OrderedDict()
-    in_flight: dict[int, asyncio.Event] = {}
-    lock = asyncio.Lock()
+    deduplicator = UpdateDeduplicator(max_completed=10_000, wait_timeout=wait_timeout)
+
+    bot_data = getattr(application, "bot_data", None)
+    if isinstance(bot_data, dict):
+        bot_data.setdefault(UPDATE_FAILURES_KEY, set())
 
     async def health(_request):
         return web.json_response({"ok": True})
@@ -37,42 +40,32 @@ def create_server(application, secret: str) -> web.Application:
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest() from None
 
-        async with lock:
-            if update_id in seen:
-                return web.json_response({"ok": True, "duplicate": True})
-            if update_id in in_flight:
-                wait_event = in_flight[update_id]
-                is_primary = False
-            else:
-                wait_event = asyncio.Event()
-                in_flight[update_id] = wait_event
-                is_primary = True
-
-        if not is_primary:
-            # A concurrent duplicate arrived while processing; wait for the primary result
-            await wait_event.wait()
-            async with lock:
-                if update_id in seen:
-                    return web.json_response({"ok": True, "duplicate": True})
+        outcome = await deduplicator.acquire(update_id)
+        if outcome == AcquireResult.DUPLICATE_COMPLETED:
+            return web.json_response({"ok": True, "duplicate": True})
+        if outcome in (AcquireResult.DUPLICATE_FAILED, AcquireResult.DUPLICATE_TIMEOUT):
             raise web.HTTPServiceUnavailable()
 
+        succeeded = False
         try:
             update = Update.de_json(payload, application.bot)
             await application.process_update(update)
-        except Exception:
-            async with lock:
-                in_flight.pop(update_id, None)
-                wait_event.set()
-            raise web.HTTPServiceUnavailable() from None
-        else:
-            async with lock:
-                in_flight.pop(update_id, None)
-                seen[update_id] = None
-                if len(seen) > 10000:
-                    seen.popitem(last=False)
-                wait_event.set()
 
-        return web.json_response({"ok": True})
+            failures = bot_data.get(UPDATE_FAILURES_KEY) if isinstance(bot_data, dict) else None
+            if isinstance(failures, set) and update_id in failures:
+                failures.discard(update_id)
+                raise web.HTTPServiceUnavailable()
+
+            succeeded = True
+            await deduplicator.complete(update_id)
+            return web.json_response({"ok": True})
+        except web.HTTPException:
+            raise
+        except Exception:
+            raise web.HTTPServiceUnavailable() from None
+        finally:
+            if not succeeded:
+                await deduplicator.fail(update_id)
 
     server.router.add_get("/health", health)
     server.router.add_post("/webhook", webhook)

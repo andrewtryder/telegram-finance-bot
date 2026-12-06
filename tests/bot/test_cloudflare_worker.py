@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from cloudflare.webhook import (
+    RATE_LIMITER,
+    UPDATE_DEDUPLICATOR,
     _cache_get,
     _cache_set,
     compact_number,
@@ -18,7 +20,6 @@ from cloudflare.webhook import (
     market_symbol,
     quote,
     ranges,
-    recent_updates,
     reply_for,
     same_secret,
     sanitize_url,
@@ -40,9 +41,11 @@ class MockRequest:
 
 @pytest.fixture(autouse=True)
 def clean_recent_updates():
-    recent_updates.clear()
+    UPDATE_DEDUPLICATOR.clear()
+    RATE_LIMITER.clear()
     yield
-    recent_updates.clear()
+    UPDATE_DEDUPLICATOR.clear()
+    RATE_LIMITER.clear()
 
 
 def test_market_symbol():

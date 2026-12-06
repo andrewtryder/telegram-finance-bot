@@ -1,29 +1,34 @@
 import asyncio
 import logging
 import random
-import time
 from functools import wraps
 
-from cachetools import TTLCache
 from telegram import Update
 from telegram.ext import ContextTypes
 
 from bot import config
 from bot.config import ALLOWED_CHAT_IDS
-from finance_core.security import AccessConfigError, validate_http_url
+from finance_core.security import AccessConfigError, RateLimiter, validate_http_url
 
 logger = logging.getLogger(__name__)
 
-# Cooldown state (auto-expires; caps memory for long-running polling)
+# Cooldown & burst rate limiter (independent of authorization; bounded memory)
 COOLDOWN_SECONDS = 2.0
-USER_COOLDOWNS = TTLCache(maxsize=10_000, ttl=COOLDOWN_SECONDS)
+RATE_LIMITER = RateLimiter(user_cooldown=COOLDOWN_SECONDS)
+
+
+class _RateLimiterCompat:
+    """Backward-compatible proxy allowing legacy USER_COOLDOWNS.clear() calls in tests."""
+
+    def clear(self) -> None:
+        RATE_LIMITER.clear()
+
+
+USER_COOLDOWNS = _RateLimiterCompat()
 
 
 def command_guard(func):
-    """
-    Decorator to enforce ALLOWED_CHAT_IDS allowlist (if set)
-    or lightweight rate limiting (if allowlist is not set).
-    """
+    """Enforce access control and rate limiting (independently) before invoking a command."""
 
     @wraps(func)
     async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE, *args, **kwargs):
@@ -55,17 +60,12 @@ def command_guard(func):
             await message.reply_text("Access denied. This bot is private.")
             return
 
-        if policy.mode == "public":
-            # 2. Enforce rate limiting in public mode
-            now = time.time()
-            key = (chat_id, user_id)
-            if key in USER_COOLDOWNS:
-                last_time = USER_COOLDOWNS[key]
-                if now - last_time < COOLDOWN_SECONDS:
-                    logger.warning("Rate limit hit in chat_type=%s", update.effective_chat.type)
-                    await message.reply_text("Too many requests. Please wait a moment.")
-                    return
-            USER_COOLDOWNS[key] = now
+        # 2. Enforce rate limiting independently of authorization (applies in both public & private modes)
+        rate_result = RATE_LIMITER.check(chat_id, user_id, command=func.__name__)
+        if not rate_result.allowed:
+            logger.warning("Rate limit hit in chat_type=%s (%s)", update.effective_chat.type, rate_result.reason)
+            await message.reply_text("Too many requests. Please wait a moment.")
+            return
 
         record_command(func.__name__)
         return await func(update, context, *args, **kwargs)
@@ -74,14 +74,17 @@ def command_guard(func):
 
 
 def send_action(action):
-    """Sends `action` while processing func command."""
+    """Sends `action` while processing func command; failures never block command execution."""
 
     def decorator(func):
         @wraps(func)
         async def command_func(update, context, *args, **kwargs):
             message = update.effective_message
             if message:
-                await context.bot.send_chat_action(chat_id=message.chat_id, action=action)
+                try:
+                    await context.bot.send_chat_action(chat_id=message.chat_id, action=action)
+                except Exception as exc:
+                    logger.debug("Ignoring send_chat_action failure: %s", type(exc).__name__)
             return await func(update, context, *args, **kwargs)
 
         return command_func

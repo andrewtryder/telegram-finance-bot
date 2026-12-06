@@ -1,6 +1,7 @@
 """Security primitives: access control, secret redaction, and input validation."""
 
 from .access import AccessConfigError, AccessMode, AccessPolicy, parse_id_set
+from .rate_limit import DEFAULT_EXPENSIVE_COMMANDS, RateLimiter, RateLimitResult
 from .redaction import (
     redact_secrets,
     redact_url,
@@ -13,6 +14,9 @@ __all__ = [
     "AccessConfigError",
     "AccessMode",
     "AccessPolicy",
+    "DEFAULT_EXPENSIVE_COMMANDS",
+    "RateLimitResult",
+    "RateLimiter",
     "parse_id_set",
     "redact_secrets",
     "redact_url",

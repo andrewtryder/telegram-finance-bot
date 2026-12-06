@@ -1,5 +1,5 @@
 from telegram import Update
-from telegram.error import Conflict
+from telegram.error import Conflict, NetworkError, RetryAfter
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
@@ -54,14 +54,24 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     secrets = (TELEGRAM_BOT_TOKEN, HONEYBADGER_API_KEY)
+    bot_data = getattr(context, "bot_data", None)
+    failures = bot_data.get("_update_failures") if isinstance(bot_data, dict) else None
+
+    def _mark_transient_failure() -> None:
+        if isinstance(update, Update) and isinstance(failures, set):
+            failures.add(update.update_id)
 
     # Transient network timeouts are normal during long-polling / network requests.
     if is_network_timeout(context.error):
+        _mark_transient_failure()
         logger.warning(
             "Telegram network timeout encountered: %s",
             redact_secrets(str(context.error), secrets),
         )
         return
+
+    if isinstance(context.error, (NetworkError, RetryAfter)):
+        _mark_transient_failure()
 
     record_error()
     logger.error(
@@ -84,6 +94,7 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
         try:
             await update.effective_message.reply_text("An unexpected error occurred. Please try again later.")
         except Exception as e:
+            _mark_transient_failure()
             logger.error("Failed to send error message to user: %s", redact_secrets(str(e), secrets))
 
 

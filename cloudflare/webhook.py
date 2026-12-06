@@ -8,6 +8,7 @@ import html
 import json
 import math
 import re
+import secrets
 import time
 import urllib.parse
 import zoneinfo
@@ -19,9 +20,11 @@ try:
 except ImportError:
     from cloudflare.chart import render_chart
 
+from finance_core.infrastructure import AcquireResult, UpdateDeduplicator
 from finance_core.security import (
     AccessConfigError,
     AccessPolicy,
+    RateLimiter,
     redact_secrets,
     redact_url,
     truncate_telegram_caption,
@@ -76,7 +79,10 @@ metrics = {
     "errors": 0,
     "provider_errors": 0,
 }
-recent_updates: OrderedDict[int, None] = OrderedDict()
+UPDATE_DEDUPLICATOR = UpdateDeduplicator(max_completed=1000, wait_timeout=10.0)
+recent_updates = UPDATE_DEDUPLICATOR.completed
+# Isolate-local rate limiter (independent of authorization; does not span isolates)
+RATE_LIMITER = RateLimiter(user_cooldown=2.0)
 MAX_CACHE_SIZE = 100
 QUOTE_CACHE: OrderedDict[str, tuple[float, dict]] = OrderedDict()
 DATA_CACHE: OrderedDict[str, tuple[float, dict]] = OrderedDict()
@@ -279,6 +285,24 @@ async def timed_fetch(
         raise RuntimeError(f"HTTP fetch failed: {safe_err}") from None
 
 
+class TelegramDeliveryError(RuntimeError):
+    """Raised when Telegram Bot API delivery fails, preserving retryability."""
+
+    def __init__(self, message: str, *, retryable: bool = False, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        self.retry_after = retry_after
+
+
+def _parse_retry_after(data: dict) -> float | None:
+    params = data.get("parameters") if isinstance(data, dict) else None
+    if isinstance(params, dict):
+        raw = params.get("retry_after")
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+            return float(raw)
+    return None
+
+
 async def telegram(env: Any, method: str, body: Optional[dict] = None) -> Any:
     token = _get_env_val(env, "TELEGRAM_BOT_TOKEN")
     url = f"https://api.telegram.org/bot{token}/{method}"
@@ -297,9 +321,16 @@ async def telegram(env: Any, method: str, body: Optional[dict] = None) -> Any:
     )
     text = await response.text()
     data = json.loads(text)
-    if getattr(response, "status", 200) >= 400 or not data.get("ok"):
+    status = getattr(response, "status", 200)
+    if status >= 400 or not data.get("ok"):
         safe_data = redact_secrets(str(data), (token,))
-        raise RuntimeError(f"Telegram {method} failed: {safe_data}")
+        retry_after = _parse_retry_after(data)
+        retryable = status == 429 or status >= 500 or retry_after is not None
+        raise TelegramDeliveryError(
+            f"Telegram {method} failed: {safe_data}",
+            retryable=retryable,
+            retry_after=retry_after,
+        )
     return data.get("result")
 
 
@@ -307,7 +338,7 @@ async def send_photo(env: Any, chat_id: int, photo: bytes, caption: str) -> None
     token = _get_env_val(env, "TELEGRAM_BOT_TOKEN")
     url = f"https://api.telegram.org/bot{token}/sendPhoto"
     safe_caption = truncate_telegram_caption(caption)
-    boundary = "----CloudflarePythonWorkerBoundary7MA4YWxk"
+    boundary = f"----CloudflarePythonWorkerBoundary{secrets.token_hex(12)}"
     body = (
         (
             f"--{boundary}\r\n"
@@ -333,9 +364,16 @@ async def send_photo(env: Any, chat_id: int, photo: bytes, caption: str) -> None
     )
     text = await response.text()
     data = json.loads(text)
-    if getattr(response, "status", 200) >= 400 or not data.get("ok"):
+    status = getattr(response, "status", 200)
+    if status >= 400 or not data.get("ok"):
         safe_data = redact_secrets(str(data), (token,))
-        raise RuntimeError(f"Telegram sendPhoto failed: {safe_data}")
+        retry_after = _parse_retry_after(data)
+        retryable = status == 429 or status >= 500 or retry_after is not None
+        raise TelegramDeliveryError(
+            f"Telegram sendPhoto failed: {safe_data}",
+            retryable=retryable,
+            retry_after=retry_after,
+        )
 
 
 async def data_request(path: str, params: dict, ttl: int = 45) -> dict:
@@ -1100,46 +1138,68 @@ async def handle_request(request: Any, env: Any) -> Response:
     if not isinstance(chat_id, int) or isinstance(chat_id, bool):
         return Response.json({"ok": True})
 
-    # In-memory deduplication (LRU up to 1000 items)
-    if update_id in recent_updates:
-        return Response.json({"ok": True, "duplicate": True})
-
     text_msg = message["text"]
     match = re.match(r"^/([a-zA-Z]+)(?:@([a-zA-Z0-9_]+))?(?:\s|$)", text_msg)
     if not match:
         return Response.json({"ok": True})
 
+    # Cancellation-safe, bounded isolate-local deduplication
+    outcome = await UPDATE_DEDUPLICATOR.acquire(update_id)
+    if outcome == AcquireResult.DUPLICATE_COMPLETED:
+        return Response.json({"ok": True, "duplicate": True})
+    if outcome in (AcquireResult.DUPLICATE_FAILED, AcquireResult.DUPLICATE_TIMEOUT):
+        return Response("Service unavailable", status=503)
+
     command = match.group(1).lower()
     chat_type = str(chat_obj.get("type") or "unknown")
+    raw_uid = (message.get("from") or {}).get("id")
+    user_id = raw_uid if isinstance(raw_uid, int) and not isinstance(raw_uid, bool) else None
     print(f"[INFO] Processing update {update_id}: command=/{command}, chat_type={chat_type}")
 
     token = _get_env_val(env, "TELEGRAM_BOT_TOKEN")
+    succeeded = False
     try:
         if not policy.is_chat_authorized(chat_id):
             print(f"[WARN] Unauthorized chat attempt (chat_type={chat_type})")
-            reply_text = "Access denied. This bot is private."
+            reply_text: Any = "Access denied. This bot is private."
         else:
             bot_mention = match.group(2)
             if bot_mention:
                 me = await telegram(env, "getMe")
                 my_username = str(me.get("username") or "").lower()
                 if bot_mention.lower() != my_username:
+                    succeeded = True
+                    await UPDATE_DEDUPLICATOR.complete(update_id)
                     return Response.json({"ok": True})
 
-            args_str = text_msg[match.end() :].strip()
-            args = [a for a in args_str.split() if a]
-            if command in KNOWN_COMMANDS:
-                metrics["commands"][command] = metrics["commands"].get(command, 0) + 1
-            try:
-                reply_text = await reply_for(command, args, message, env)
-            except Exception as e:
-                print(f"[ERROR] reply_for({command}) raised: {redact_secrets(str(e), (token,))}")
-                metrics["provider_errors"] += 1
-                reply_text = "Market data is unavailable right now. Please try again later."
+            rate_result = RATE_LIMITER.check(chat_id, user_id, command=command)
+            if not rate_result.allowed:
+                print(f"[WARN] Rate limit hit in chat_type={chat_type} ({rate_result.reason})")
+                reply_text = "Too many requests. Please wait a moment."
+            else:
+                args_str = text_msg[match.end() :].strip()
+                args = [a for a in args_str.split() if a]
+                if command in KNOWN_COMMANDS:
+                    metrics["commands"][command] = metrics["commands"].get(command, 0) + 1
+                try:
+                    reply_text = await reply_for(command, args, message, env)
+                except Exception as e:
+                    print(f"[ERROR] reply_for({command}) raised: {redact_secrets(str(e), (token,))}")
+                    metrics["provider_errors"] += 1
+                    reply_text = "Market data is unavailable right now. Please try again later."
 
         if isinstance(reply_text, dict) and "image" in reply_text:
             try:
                 await send_photo(env, chat_id, reply_text["image"], reply_text["caption"])
+            except TelegramDeliveryError as pe:
+                if pe.retryable:
+                    raise
+                print(f"[WARN] Failed to send photo ({redact_secrets(str(pe), (token,))}). Retrying caption...")
+                await telegram(
+                    env,
+                    "sendMessage",
+                    {"chat_id": chat_id, "text": reply_text.get("caption", "Chart generated.")},
+                )
             except Exception as pe:
                 print(f"[WARN] Failed to send photo ({redact_secrets(str(pe), (token,))}). Retrying caption...")
                 await telegram(
@@ -1150,6 +1210,15 @@ async def handle_request(request: Any, env: Any) -> Response:
         elif reply_text is not None:
             try:
                 await telegram(env, "sendMessage", {"chat_id": chat_id, "text": reply_text, "parse_mode": "HTML"})
+            except TelegramDeliveryError as send_err:
+                if send_err.retryable:
+                    raise
+                print(
+                    f"[WARN] Failed to send HTML message ({redact_secrets(str(send_err), (token,))}). "
+                    "Retrying plain text..."
+                )
+                clean_text = re.sub(r"<[^>]+>", "", reply_text)
+                await telegram(env, "sendMessage", {"chat_id": chat_id, "text": clean_text})
             except Exception as send_err:
                 print(
                     f"[WARN] Failed to send HTML message ({redact_secrets(str(send_err), (token,))}). "
@@ -1158,14 +1227,25 @@ async def handle_request(request: Any, env: Any) -> Response:
                 clean_text = re.sub(r"<[^>]+>", "", reply_text)
                 await telegram(env, "sendMessage", {"chat_id": chat_id, "text": clean_text})
 
-        # Record successfully processed update id
-        recent_updates[update_id] = None
-        if len(recent_updates) > 1000:
-            recent_updates.popitem(last=False)
-
+        succeeded = True
+        await UPDATE_DEDUPLICATOR.complete(update_id)
         return Response.json({"ok": True})
+    except TelegramDeliveryError as de:
+        print(f"[ERROR] Telegram delivery error on update {update_id}: {redact_secrets(str(de), (token,))}")
+        metrics["errors"] += 1
+        if de.retryable:
+            headers = {"Retry-After": str(int(de.retry_after))} if de.retry_after else None
+            return Response("Service unavailable", status=503, headers=headers)
+        succeeded = True
+        await UPDATE_DEDUPLICATOR.complete(update_id)
+        return Response.json({"ok": True, "error": "delivery_error"})
     except Exception as e:
         print(f"[ERROR] Exception processing update {update_id}: {redact_secrets(str(e), (token,))}")
         metrics["errors"] += 1
-        # Acknowledge update to Telegram so a failing/unparseable message does not cause an infinite retry loop
+        # Acknowledge non-delivery internal errors so malformed updates do not cause an infinite retry loop
+        succeeded = True
+        await UPDATE_DEDUPLICATOR.complete(update_id)
         return Response.json({"ok": True, "error": "internal_error"})
+    finally:
+        if not succeeded:
+            await UPDATE_DEDUPLICATOR.fail(update_id)
