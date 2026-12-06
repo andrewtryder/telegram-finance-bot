@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 from unittest.mock import AsyncMock
 
 import pytest
@@ -52,48 +51,46 @@ def reset_all_runtime_state(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_ptb_all_supported_and_retired_commands_characterization(monkeypatch):
-    sample_info = {
-        "shortName": "Apple Inc.",
-        "regularMarketPrice": 195.5,
-        "previousClose": 192.0,
-        "dayHigh": 196.8,
-        "dayLow": 193.1,
-        "fiftyTwoWeekHigh": 210.0,
-        "fiftyTwoWeekLow": 155.0,
-        "regularMarketVolume": 45200000,
-        "marketCap": 3000000000000,
-        "currency": "USD",
-        "exchange": "NMS",
-        "sector": "Technology",
-        "industry": "Consumer Electronics",
-        "trailingPE": 31.25,
-        "dividendYield": 0.0052,
-        "longBusinessSummary": "Apple designs hardware and software.",
-        "website": "https://www.apple.com",
-    }
+async def test_ptb_all_supported_and_retired_commands_characterization():
+    from finance_core.domain import CompanyProfile, InstrumentType, MarketSession, NewsArticle, SearchResult
+    from tests.conftest import FakeMarketDataProvider, make_sample_history, make_sample_quote
 
-    stocks_mod = importlib.import_module("bot.commands.stocks")
-    compare_mod = importlib.import_module("bot.commands.compare")
-    indices_mod = importlib.import_module("bot.commands.indices")
-    search_mod = importlib.import_module("bot.commands.search")
-    chart_mod = importlib.import_module("bot.commands.chart")
-
-    monkeypatch.setattr("bot.services._get_yfinance_info", AsyncMock(return_value=sample_info))
-    monkeypatch.setattr(stocks_mod, "_get_yfinance_info", AsyncMock(return_value=sample_info))
-    monkeypatch.setattr(compare_mod, "_get_yfinance_info", AsyncMock(return_value=sample_info))
-    monkeypatch.setattr(indices_mod, "_get_yfinance_info", AsyncMock(return_value=sample_info))
-    monkeypatch.setattr(
-        stocks_mod,
-        "_get_yfinance_news",
-        AsyncMock(return_value=[{"title": "Apple News", "link": "https://example.com/news"}]),
+    provider = FakeMarketDataProvider(
+        quotes={
+            "AAPL": make_sample_quote("AAPL"),
+            "MSFT": make_sample_quote("MSFT", name="Microsoft Corp.", price=410.0, previous_close=405.0),
+            "BTC-USD": make_sample_quote(
+                "BTC-USD",
+                display_symbol="BTC/USD",
+                name="Bitcoin USD",
+                price=89500.0,
+                previous_close=88000.0,
+                instrument_type=InstrumentType.CRYPTO,
+                session=MarketSession.CONTINUOUS,
+            ),
+            "^GSPC": make_sample_quote("^GSPC", name="S&P 500", price=5920.25, instrument_type=InstrumentType.INDEX),
+            "^DJI": make_sample_quote("^DJI", name="Dow Jones", price=43000.0, instrument_type=InstrumentType.INDEX),
+            "^IXIC": make_sample_quote("^IXIC", name="Nasdaq", price=18500.0, instrument_type=InstrumentType.INDEX),
+            "ES=F": make_sample_quote("ES=F", name="S&P Futures", price=5940.0, instrument_type=InstrumentType.FUTURE),
+        },
+        histories={"AAPL": make_sample_history("AAPL")},
+        profiles={
+            "AAPL": CompanyProfile(
+                symbol="AAPL",
+                name="Apple Inc.",
+                currency="USD",
+                sector="Technology",
+                industry="Consumer Electronics",
+                market_cap=3_000_000_000_000,
+                pe_ratio=31.25,
+                dividend_yield=0.0052,
+                website="https://www.apple.com",
+                summary="Apple designs hardware and software.",
+            )
+        },
+        news={"AAPL": [NewsArticle(title="Apple News", url="https://example.com/news")]},
+        search_results=[SearchResult(symbol="AAPL", name="Apple Inc.", exchange="NASDAQ", quote_type="EQUITY")],
     )
-    monkeypatch.setattr(
-        search_mod,
-        "search_symbols",
-        AsyncMock(return_value=[{"symbol": "AAPL", "shortname": "Apple Inc.", "quoteType": "EQUITY"}]),
-    )
-    monkeypatch.setattr(chart_mod, "get_history_chart_png", AsyncMock(return_value=b"\x89PNG\r\n\x1a\nfake"))
 
     config.ADMIN_USER_IDS.add(67890)
 
@@ -114,12 +111,14 @@ async def test_ptb_all_supported_and_retired_commands_characterization(monkeypat
     ]:
         USER_COOLDOWNS.clear()
         update, ctx = make_telegram_update(text)
+        ctx.bot_data = {"provider": provider}
         await cmd_fn(update, ctx)
         update.effective_message.reply_text.assert_awaited_once()
         assert expect_substr in update.effective_message.reply_text.await_args.args[0]
 
     USER_COOLDOWNS.clear()
     update, ctx = make_telegram_update("/chart AAPL")
+    ctx.bot_data = {"provider": provider}
     await chart(update, ctx)
     update.effective_message.reply_photo.assert_awaited_once()
 

@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from telegram import Chat, Message, Update, User
@@ -8,6 +8,8 @@ from telegram.ext import ContextTypes
 from bot import config
 from bot.commands import stocks as main
 from bot.utils import USER_COOLDOWNS
+from finance_core.domain import CompanyProfile, NewsArticle
+from tests.conftest import FakeMarketDataProvider, make_sample_quote
 
 
 @pytest.fixture(autouse=True)
@@ -38,36 +40,43 @@ def mock_context():
     context.args = []
     context.bot = MagicMock()
     context.bot.send_chat_action = AsyncMock()
+    context.bot_data = {}
     return context
 
 
 @pytest.mark.asyncio
-@patch("bot.commands.stocks.get_quote_formatted", new_callable=AsyncMock)
-async def test_stock_command_with_args(mock_get_quote, mock_update, mock_context):
+async def test_stock_command_with_args(mock_update, mock_context):
+    provider = FakeMarketDataProvider(quotes={"AAPL": make_sample_quote("AAPL", price=150.50)})
+    mock_context.bot_data = {"provider": provider}
     mock_context.args = ["AAPL"]
-    mock_get_quote.return_value = "The current price of AAPL is $150.5"
 
     await main.stock(mock_update, mock_context)
 
-    mock_get_quote.assert_called_once_with("AAPL", display_symbol="AAPL", is_crypto=False)
+    assert ("get_quote", "AAPL") in provider.calls
     assert mock_update.message.reply_text.call_count == 1
-    mock_update.message.reply_text.assert_any_call("The current price of AAPL is $150.5", parse_mode="HTML")
+    args, kwargs = mock_update.message.reply_text.call_args
+    assert "AAPL" in args[0]
+    assert "$150.50" in args[0]
+    assert kwargs["parse_mode"] == "HTML"
 
 
 @pytest.mark.asyncio
-@patch("bot.commands.stocks.get_quote_formatted", new_callable=AsyncMock)
-async def test_stock_command_handles_edited_message(mock_get_quote, mock_update, mock_context):
+async def test_stock_command_handles_edited_message(mock_update, mock_context):
+    provider = FakeMarketDataProvider(quotes={"TSLA": make_sample_quote("TSLA", name="Tesla, Inc.", price=250.0)})
+    mock_context.bot_data = {"provider": provider}
     edited_message = mock_update.effective_message
     edited_message.text = "/stock tsla"
     mock_update.edited_message = edited_message
     mock_update.message = None
     mock_context.args = ["tsla"]
-    mock_get_quote.return_value = "The current price of TSLA is $250.0"
 
     await main.stock(mock_update, mock_context)
 
-    mock_get_quote.assert_awaited_once_with("TSLA", display_symbol="TSLA", is_crypto=False)
-    edited_message.reply_text.assert_awaited_once_with("The current price of TSLA is $250.0", parse_mode="HTML")
+    assert ("get_quote", "TSLA") in provider.calls
+    args, kwargs = edited_message.reply_text.await_args
+    assert "TSLA" in args[0]
+    assert "$250.00" in args[0]
+    assert kwargs["parse_mode"] == "HTML"
     mock_context.bot.send_chat_action.assert_awaited_once()
 
 
@@ -93,16 +102,23 @@ async def test_stock_command_invalid_ticker(mock_update, mock_context):
 
 
 @pytest.mark.asyncio
-@patch("bot.commands.stocks._get_yfinance_info", new_callable=AsyncMock)
-async def test_stockinfo_command(mock_get_info, mock_update, mock_context):
+async def test_stockinfo_command(mock_update, mock_context):
     mock_context.args = ["AAPL"]
-    mock_get_info.return_value = {
-        "shortName": "Apple Inc.",
-        "sector": "Technology",
-        "industry": "Consumer Electronics",
-        "marketCap": 3200000000000,
-        "website": "https://www.apple.com",
-        "longBusinessSummary": "Designs electronics.",
+    mock_context.bot_data = {
+        "provider": FakeMarketDataProvider(
+            profiles={
+                "AAPL": CompanyProfile(
+                    symbol="AAPL",
+                    name="Apple Inc.",
+                    currency="USD",
+                    sector="Technology",
+                    industry="Consumer Electronics",
+                    market_cap=3_200_000_000_000,
+                    website="https://www.apple.com",
+                    summary="Designs electronics.",
+                )
+            }
+        )
     }
 
     await main.stockinfo(mock_update, mock_context)
@@ -116,29 +132,38 @@ async def test_stockinfo_command(mock_get_info, mock_update, mock_context):
 
 
 @pytest.mark.asyncio
-@patch("bot.commands.stocks._get_yfinance_news", new_callable=AsyncMock)
-async def test_stocknews_command(mock_get_news, mock_update, mock_context):
+async def test_stocknews_command(mock_update, mock_context):
     mock_context.args = ["AAPL"]
-    mock_get_news.return_value = [
-        {"title": "News 1", "link": "https://news1.com"},
-        {"title": "News 2", "link": "not_valid"},
-    ]
+    mock_context.bot_data = {
+        "provider": FakeMarketDataProvider(
+            news={
+                "AAPL": [
+                    NewsArticle(title="News 1", url="https://news1.com"),
+                    NewsArticle(title="News 2", url=None),
+                ]
+            }
+        )
+    }
 
     await main.stocknews(mock_update, mock_context)
 
     mock_update.message.reply_text.assert_called_once()
-    args, kwargs = mock_update.message.reply_text.call_args
+    args, _kwargs = mock_update.message.reply_text.call_args
     assert "Recent news for AAPL" in args[0]
     assert '<a href="https://news1.com">News 1</a>' in args[0]
     assert "News 2" in args[0]
-    assert "not_valid" not in args[0]
 
 
 @pytest.mark.asyncio
-@patch("bot.commands.stocks._get_yfinance_info", new_callable=AsyncMock)
-async def test_marketcap_command(mock_get_info, mock_update, mock_context):
+async def test_marketcap_command(mock_update, mock_context):
     mock_context.args = ["AAPL"]
-    mock_get_info.return_value = {"shortName": "Apple Inc.", "marketCap": 3200000000000}
+    mock_context.bot_data = {
+        "provider": FakeMarketDataProvider(
+            profiles={
+                "AAPL": CompanyProfile(symbol="AAPL", name="Apple Inc.", currency="USD", market_cap=3_200_000_000_000)
+            }
+        )
+    }
 
     await main.marketcap(mock_update, mock_context)
 

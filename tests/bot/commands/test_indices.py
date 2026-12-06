@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from telegram import Chat, Message, Update, User
@@ -8,6 +8,8 @@ from telegram.ext import ContextTypes
 from bot import config
 from bot.commands.indices import indices
 from bot.utils import USER_COOLDOWNS
+from finance_core.domain import InstrumentType
+from tests.conftest import FakeMarketDataProvider, make_sample_quote
 
 
 @pytest.fixture(autouse=True)
@@ -38,17 +40,26 @@ def mock_context():
     context.args = []
     context.bot = MagicMock()
     context.bot.send_chat_action = AsyncMock()
+    context.bot_data = {}
     return context
 
 
 @pytest.mark.asyncio
-@patch("bot.commands.indices._get_yfinance_info", new_callable=AsyncMock)
-async def test_indices_command(mock_get_info, mock_update, mock_context):
-    mock_get_info.side_effect = [
-        {"regularMarketPrice": 5432.10, "regularMarketChangePercent": 0.45},
-        {"regularMarketPrice": 42100.50, "regularMarketChangePercent": -0.12},
-        {"regularMarketPrice": 17800.25, "regularMarketChangePercent": 0.88},
-    ]
+async def test_indices_command(mock_update, mock_context):
+    provider = FakeMarketDataProvider(
+        quotes={
+            "^GSPC": make_sample_quote(
+                "^GSPC", price=5432.10, previous_close=5407.77, instrument_type=InstrumentType.INDEX
+            ),
+            "^DJI": make_sample_quote(
+                "^DJI", price=42100.50, previous_close=42151.08, instrument_type=InstrumentType.INDEX
+            ),
+            "^IXIC": make_sample_quote(
+                "^IXIC", price=17800.25, previous_close=17644.97, instrument_type=InstrumentType.INDEX
+            ),
+        }
+    )
+    mock_context.bot_data = {"provider": provider}
 
     await indices(mock_update, mock_context)
 

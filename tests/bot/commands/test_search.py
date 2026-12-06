@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from telegram import Chat, Message, Update, User
@@ -8,6 +8,8 @@ from telegram.ext import ContextTypes
 from bot import config
 from bot.commands.search import search
 from bot.utils import USER_COOLDOWNS
+from finance_core.domain import SearchResult
+from tests.conftest import FakeMarketDataProvider
 
 
 @pytest.fixture(autouse=True)
@@ -38,22 +40,18 @@ def mock_context():
     context.args = []
     context.bot = MagicMock()
     context.bot.send_chat_action = AsyncMock()
+    context.bot_data = {}
     return context
 
 
 @pytest.mark.asyncio
-@patch("bot.commands.search.search_symbols", new_callable=AsyncMock)
-async def test_search_html_escaping(mock_search, mock_update, mock_context):
+async def test_search_html_escaping(mock_update, mock_context):
     mock_context.args = ["<malicious_query>"]
-    mock_search.return_value = [
-        {
-            "symbol": "TEST<",
-            "shortname": "Test Co.",
-            "exchDisp": "NYSE",
-            "typeDisp": "Equity",
-            "quoteType": "EQUITY",
-        }
-    ]
+    mock_context.bot_data = {
+        "provider": FakeMarketDataProvider(
+            search_results=[SearchResult(symbol="TEST<", name="Test Co.", exchange="NYSE", quote_type="EQUITY")]
+        )
+    }
 
     await search(mock_update, mock_context)
 
@@ -66,10 +64,9 @@ async def test_search_html_escaping(mock_search, mock_update, mock_context):
 
 
 @pytest.mark.asyncio
-@patch("bot.commands.search.search_symbols", new_callable=AsyncMock)
-async def test_search_no_results(mock_search, mock_update, mock_context):
+async def test_search_no_results(mock_update, mock_context):
     mock_context.args = ["<malicious_query>"]
-    mock_search.return_value = []
+    mock_context.bot_data = {"provider": FakeMarketDataProvider(search_results=[])}
 
     await search(mock_update, mock_context)
 
@@ -81,23 +78,20 @@ async def test_search_no_results(mock_search, mock_update, mock_context):
 
 
 @pytest.mark.asyncio
-@patch("bot.commands.search.search_symbols", new_callable=AsyncMock)
-async def test_search_filters_irrelevant_types(mock_search, mock_update, mock_context):
+async def test_search_filters_irrelevant_types(mock_update, mock_context):
     mock_context.args = ["Apple"]
-    mock_search.return_value = [
-        {
-            "symbol": "AAPL",
-            "shortname": "Apple Inc.",
-            "exchDisp": "NASDAQ",
-            "typeDisp": "Equity",
-            "quoteType": "EQUITY",
-        },
-        {"symbol": "AAPL-NEWS", "shortname": "Some article", "quoteType": "FUTURE"},
-    ]
+    mock_context.bot_data = {
+        "provider": FakeMarketDataProvider(
+            search_results=[
+                SearchResult(symbol="AAPL", name="Apple Inc.", exchange="NASDAQ", quote_type="EQUITY"),
+                SearchResult(symbol="AAPL-NEWS", name="Some article", quote_type="FUTURE"),
+            ]
+        )
+    }
 
     await search(mock_update, mock_context)
 
-    args, kwargs = mock_update.message.reply_text.call_args
+    args, _kwargs = mock_update.message.reply_text.call_args
     assert "AAPL" in args[0]
     assert "AAPL-NEWS" not in args[0]
 
@@ -109,5 +103,5 @@ async def test_search_overlong_query(mock_update, mock_context):
     await search(mock_update, mock_context)
 
     mock_update.message.reply_text.assert_called_once()
-    args, kwargs = mock_update.message.reply_text.call_args
+    args, _kwargs = mock_update.message.reply_text.call_args
     assert "Search query is too long" in args[0]

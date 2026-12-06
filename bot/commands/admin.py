@@ -1,10 +1,12 @@
+"""Thin PTB adapter for /admin command."""
+
 from telegram import Update
 from telegram.constants import ChatAction
 from telegram.ext import ContextTypes
 
 from bot import config
+from bot.commands._adapter import dispatch_ptb_command
 from bot.config import logger
-from bot.metrics import format_stats_html
 from bot.utils import command_guard
 
 
@@ -19,32 +21,16 @@ async def admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("Ignoring /admin update without an effective message")
         return
 
-    logger.info("Command received: /admin")
-
     user = update.effective_user
     chat = update.effective_chat
     policy = config.get_access_policy()
-    allowed, denial_reason = policy.can_view_admin_stats(
+    allowed, denial = policy.can_view_admin_stats(
         user.id if user else None,
         str(chat.type) if chat and chat.type else None,
     )
     if not allowed:
-        await message.reply_text(denial_reason or "Access denied.", parse_mode="HTML")
+        logger.info("Command received: /admin")
+        await message.reply_text(denial or "Access denied.", parse_mode="HTML")
         return
 
-    try:
-        await context.bot.send_chat_action(chat_id=message.chat_id, action=ChatAction.TYPING)
-    except Exception:
-        pass
-
-    args = [a.lower() for a in (context.args or [])]
-    action = args[0] if args else "stats"
-
-    if action in ("stats", "status", "metrics"):
-        await message.reply_text(format_stats_html(), parse_mode="HTML")
-        return
-
-    await message.reply_text(
-        "Usage: <code>/admin stats</code>",
-        parse_mode="HTML",
-    )
+    await dispatch_ptb_command("admin", update, context, chat_action=ChatAction.TYPING)

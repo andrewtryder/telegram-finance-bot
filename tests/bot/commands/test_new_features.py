@@ -1,6 +1,6 @@
 """Command-level tests for chart, compare, and retired commands (watchlist & alert)."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from telegram import Chat, Message, Update, User
@@ -12,6 +12,7 @@ from bot.commands.basics import retired_command
 from bot.commands.chart import chart
 from bot.commands.compare import compare
 from bot.utils import USER_COOLDOWNS
+from tests.conftest import FakeMarketDataProvider, make_sample_history, make_sample_quote
 
 
 @pytest.fixture(autouse=True)
@@ -46,6 +47,7 @@ def mock_context():
     context.bot = MagicMock()
     context.bot.send_chat_action = AsyncMock()
     context.bot.send_message = AsyncMock()
+    context.bot_data = {}
     return context
 
 
@@ -82,20 +84,19 @@ async def test_chart_bad_period(mock_update, mock_context):
 @pytest.mark.asyncio
 async def test_chart_success(mock_update, mock_context):
     mock_context.args = ["AAPL"]
-    with patch("bot.commands.chart.get_history_chart_png", new_callable=AsyncMock) as mock_get_chart:
-        mock_get_chart.return_value = b"\x89PNGfake"
-        await chart(mock_update, mock_context)
+    mock_context.bot_data = {"provider": FakeMarketDataProvider(histories={"AAPL": make_sample_history("AAPL")})}
+    await chart(mock_update, mock_context)
 
     mock_update.message.reply_photo.assert_awaited_once()
     assert mock_update.message.reply_photo.await_args.kwargs["caption"] == "📈 AAPL · 1mo"
+    assert mock_update.message.reply_photo.await_args.kwargs["photo"].startswith(b"\x89PNG")
 
 
 @pytest.mark.asyncio
 async def test_chart_render_failure(mock_update, mock_context):
     mock_context.args = ["AAPL"]
-    with patch("bot.commands.chart.get_history_chart_png", new_callable=AsyncMock) as mock_get_chart:
-        mock_get_chart.return_value = None
-        await chart(mock_update, mock_context)
+    mock_context.bot_data = {"provider": FakeMarketDataProvider()}
+    await chart(mock_update, mock_context)
 
     mock_update.message.reply_text.assert_awaited_once()
     assert "Could not build a chart" in mock_update.message.reply_text.await_args[0][0]
@@ -121,10 +122,15 @@ async def test_compare_too_many_args(mock_update, mock_context):
 @pytest.mark.asyncio
 async def test_compare_success(mock_update, mock_context):
     mock_context.args = ["AAPL", "MSFT"]
-    sample = {"regularMarketPrice": 150.0, "previousClose": 140.0}
-    with patch("bot.commands.compare._get_yfinance_info", new_callable=AsyncMock) as mock_info:
-        mock_info.return_value = sample
-        await compare(mock_update, mock_context)
+    mock_context.bot_data = {
+        "provider": FakeMarketDataProvider(
+            quotes={
+                "AAPL": make_sample_quote("AAPL", price=150.0, previous_close=140.0),
+                "MSFT": make_sample_quote("MSFT", price=400.0, previous_close=395.0),
+            }
+        )
+    }
+    await compare(mock_update, mock_context)
 
     mock_update.message.reply_text.assert_awaited_once()
     text = mock_update.message.reply_text.await_args[0][0]
