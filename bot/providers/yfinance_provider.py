@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import yfinance as yf
@@ -115,7 +115,7 @@ class YFinanceProvider:
         self._in_flight_threads = 0
         self._ticker_factory = ticker_factory
         self._search_factory = search_factory
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._clock = clock or (lambda: datetime.now(UTC))
 
     async def _run_once(self, fn: Callable[[], Any], remaining_budget: float) -> Any:
         await self._semaphore.acquire()
@@ -152,7 +152,7 @@ class YFinanceProvider:
 
         try:
             fast = ticker.fast_info
-            for key in fast.keys():
+            for key in fast:
                 val = fast[key]
                 if val is not None and str(val).lower() != "nan":
                     merged[key] = val

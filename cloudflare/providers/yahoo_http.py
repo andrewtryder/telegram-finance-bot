@@ -8,7 +8,7 @@ import time
 import urllib.parse
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from finance_core.domain import (
@@ -89,7 +89,7 @@ class YahooHTTPProvider:
         self.initial_backoff = initial_backoff
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._monotonic = monotonic_clock
-        self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
+        self._wall_clock = wall_clock or (lambda: datetime.now(UTC))
         self._crumb_cache: tuple[float, str, str] | None = None  # (expire_at, cookie, crumb)
         self._company_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 

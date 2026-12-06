@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
 
 import pytest
 
@@ -169,11 +168,18 @@ async def test_yfinance_provider_bounded_concurrency_and_timed_out_thread_accoun
     assert provider._in_flight_threads == 1
     assert provider._semaphore.locked() is True
 
-    # Release the background thread and wait briefly for done_callback to release semaphore
+    # Release the background thread and await completion via Event instead of polling sleep
+    drained = asyncio.Event()
+    orig_release = provider._semaphore.release
+
+    def _notify_release() -> None:
+        orig_release()
+        if provider._in_flight_threads == 0:
+            drained.set()
+
+    provider._semaphore.release = _notify_release  # type: ignore[method-assign]
     release_thread.set()
-    deadline = time.monotonic() + 2.0
-    while provider._in_flight_threads > 0 and time.monotonic() < deadline:
-        await asyncio.sleep(0.01)
+    await asyncio.wait_for(drained.wait(), timeout=2.0)
 
     assert provider._in_flight_threads == 0
     assert provider._semaphore.locked() is False

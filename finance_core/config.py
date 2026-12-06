@@ -17,10 +17,7 @@ _WEBHOOK_SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
 
 
 def _get_str(mapping: Any, key: str, default: str = "") -> str:
-    if isinstance(mapping, Mapping):
-        val = mapping.get(key)
-    else:
-        val = getattr(mapping, key, None)
+    val = mapping.get(key) if isinstance(mapping, Mapping) else getattr(mapping, key, None)
     return str(val) if val is not None else default
 
 

@@ -10,16 +10,16 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 
 
-class UpdateStatus(str, Enum):
+class UpdateStatus(StrEnum):
     PROCESSING = "PROCESSING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
 
 
-class AcquireResult(str, Enum):
+class AcquireResult(StrEnum):
     PROCEED = "PROCEED"
     DUPLICATE_COMPLETED = "DUPLICATE_COMPLETED"
     DUPLICATE_FAILED = "DUPLICATE_FAILED"

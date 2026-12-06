@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import decimal
 import html
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from finance_core.domain.calculations import normalize_minor_unit, to_finite_float
@@ -99,7 +99,7 @@ def format_market_time_utc(epoch: Any) -> str:
     if ts is None or ts <= 0:
         return ""
     try:
-        dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+        dt = datetime.fromtimestamp(ts, tz=UTC)
         return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
     except (OSError, OverflowError, ValueError):
         return ""

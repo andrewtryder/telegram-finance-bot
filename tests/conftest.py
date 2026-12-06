@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -159,7 +159,7 @@ class FakeClock:
 
     def __init__(self, monotonic_start: float = 1000.0, wall_dt: datetime | None = None) -> None:
         self.monotonic_now = monotonic_start
-        self.wall_dt = wall_dt or datetime(2026, 11, 10, 15, 0, tzinfo=timezone.utc)
+        self.wall_dt = wall_dt or datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
 
     def monotonic(self) -> float:
         return self.monotonic_now

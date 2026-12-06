@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -68,9 +68,7 @@ def _make_yf_from_chart_fixture(
     def ticker_factory(_sym: str):
         return _FakeTicker(info=info)
 
-    return YFinanceProvider(
-        ticker_factory=ticker_factory, clock=lambda: datetime(2024, 11, 6, 18, 0, tzinfo=timezone.utc)
-    )
+    return YFinanceProvider(ticker_factory=ticker_factory, clock=lambda: datetime(2024, 11, 6, 18, 0, tzinfo=UTC))
 
 
 def _make_cf_from_chart_fixture(
@@ -87,7 +85,7 @@ def _make_cf_from_chart_fixture(
             return _MockHTTPResponse(200, fixture)
         return _MockHTTPResponse(404, {})
 
-    return YahooHTTPProvider(fetcher=fake_fetch, wall_clock=lambda: datetime(2024, 11, 6, 18, 0, tzinfo=timezone.utc))
+    return YahooHTTPProvider(fetcher=fake_fetch, wall_clock=lambda: datetime(2024, 11, 6, 18, 0, tzinfo=UTC))
 
 
 def test_both_adapters_satisfy_protocol():

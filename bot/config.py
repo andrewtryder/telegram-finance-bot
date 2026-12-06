@@ -189,9 +189,10 @@ def is_network_timeout(error: BaseException | None) -> bool:
             pass
 
         msg = str(err).lower()
-        if "timed out" in msg or "timeout" in msg:
-            if any(k in msg for k in ("network", "connect", "read", "pool", "socket", "request")):
-                return True
+        if ("timed out" in msg or "timeout" in msg) and any(
+            k in msg for k in ("network", "connect", "read", "pool", "socket", "request")
+        ):
+            return True
 
     return False
 

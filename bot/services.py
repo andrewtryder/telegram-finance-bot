@@ -1,6 +1,6 @@
 import asyncio
 import html
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import yfinance as yf
 from cachetools import TTLCache
@@ -72,7 +72,7 @@ def _fetch_yfinance_info(yfinance_symbol: str) -> dict:
 
         # 2. Fast Info (Overrides overlapping fast fields)
         try:
-            for k in t.fast_info.keys():
+            for k in t.fast_info:
                 val = t.fast_info[k]
                 if val is not None and str(val).lower() != "nan":
                     result[k] = val
@@ -157,10 +157,7 @@ def format_compact_quote(info: dict, display_symbol: str, is_crypto: bool = Fals
 
     sign = "+" if change >= 0 else ""
     arrow = _trend_arrow(change)
-    if is_crypto and abs(change) < 1.0:
-        change_str = f"{sign}{change:,.4f}"
-    else:
-        change_str = f"{sign}{change:,.2f}"
+    change_str = f"{sign}{change:,.4f}" if is_crypto and abs(change) < 1.0 else f"{sign}{change:,.2f}"
     return f"<b>{escaped}</b>: {_format_price(price, is_crypto)}  {arrow} {change_str} ({sign}{change_pct:.2f}%)"
 
 
@@ -234,7 +231,7 @@ async def get_quote_formatted(
                 lines.append("<b>Session:</b> 24/7 continuous trading")
         else:
             # Stocks and ETFs: Evaluate Trading Session & Extended Hours
-            now_et = now_dt if now_dt is not None else datetime.now(timezone.utc)
+            now_et = now_dt if now_dt is not None else datetime.now(UTC)
             state = infer_market_session(
                 info.get("marketState"),
                 exchange_timezone=info.get("exchangeTimezoneName"),

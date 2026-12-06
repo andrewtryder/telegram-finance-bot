@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -53,10 +53,7 @@ def test_infer_market_session_avoids_us_hours_for_non_us():
     assert infer_market_session("PREPRE", symbol="AAPL", now_dt=t) == "PRE"
     assert infer_market_session("POSTPOST", symbol="AAPL", now_dt=t) == "POST"
     assert infer_market_session(None, symbol="AZN.L", exchange_timezone="Europe/London", now_dt=t) == "UNKNOWN"
-    assert (
-        infer_market_session(None, symbol="AAPL", now_dt=datetime(2026, 11, 10, 15, 0, tzinfo=timezone.utc))
-        == "REGULAR"
-    )
+    assert infer_market_session(None, symbol="AAPL", now_dt=datetime(2026, 11, 10, 15, 0, tzinfo=UTC)) == "REGULAR"
 
 
 def test_resolve_market_symbol_unified():

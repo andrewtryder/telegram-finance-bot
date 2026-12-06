@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import math
 import zoneinfo
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 try:
     EASTERN_TZ: zoneinfo.ZoneInfo | timezone = zoneinfo.ZoneInfo("America/New_York")
 except Exception:
-    EASTERN_TZ = timezone.utc
+    EASTERN_TZ = UTC
 
 _US_TIMEZONES = frozenset({"America/New_York", "America/Chicago", "America/Los_Angeles", "EST", "EDT"})
 
@@ -29,7 +29,7 @@ def format_et_time(epoch_seconds: int | float | None) -> str:
     if not _is_finite_positive(epoch_seconds):
         return ""
     try:
-        dt = datetime.fromtimestamp(float(epoch_seconds), tz=timezone.utc).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
+        dt = datetime.fromtimestamp(float(epoch_seconds), tz=UTC).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
         hour = dt.hour % 12 or 12
         minute = f"{dt.minute:02d}"
         ampm = "AM" if dt.hour < 12 else "PM"
@@ -40,7 +40,7 @@ def format_et_time(epoch_seconds: int | float | None) -> str:
 
 def _to_eastern(now_dt: datetime | None) -> datetime:
     if now_dt is None:
-        return datetime.now(timezone.utc).astimezone(EASTERN_TZ)
+        return datetime.now(UTC).astimezone(EASTERN_TZ)
     if now_dt.tzinfo is None:
         return now_dt.replace(tzinfo=EASTERN_TZ)
     return now_dt.astimezone(EASTERN_TZ)
@@ -60,7 +60,7 @@ def is_pre_market_fresh(
         if now_et.weekday() >= 5:
             return False
 
-        pre_dt = datetime.fromtimestamp(float(pre_time), tz=timezone.utc).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
+        pre_dt = datetime.fromtimestamp(float(pre_time), tz=UTC).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
         if pre_dt.date() != now_et.date():
             return False
 
@@ -72,7 +72,7 @@ def is_pre_market_fresh(
             return False
 
         if _is_finite_positive(reg_time):
-            reg_dt = datetime.fromtimestamp(float(reg_time), tz=timezone.utc).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
+            reg_dt = datetime.fromtimestamp(float(reg_time), tz=UTC).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
             if reg_dt.date() == now_et.date() and (reg_dt.hour, reg_dt.minute) >= (9, 30):
                 return False
 
@@ -95,7 +95,7 @@ def is_post_market_fresh(
         if now_et.weekday() >= 5:
             return False
 
-        post_dt = datetime.fromtimestamp(float(post_time), tz=timezone.utc).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
+        post_dt = datetime.fromtimestamp(float(post_time), tz=UTC).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
         if post_dt.date() != now_et.date():
             return False
 
@@ -106,10 +106,7 @@ def is_post_market_fresh(
         if post_dt > now_et + timedelta(minutes=5):
             return False
 
-        if _is_finite_positive(reg_time) and float(post_time) < float(reg_time):  # type: ignore[arg-type]
-            return False
-
-        return True
+        return not (_is_finite_positive(reg_time) and float(post_time) < float(reg_time))  # type: ignore[arg-type]
     except Exception:
         return False
 
@@ -123,12 +120,12 @@ def is_post_market_closed_valid(
     if not _is_finite_positive(post_price) or not _is_finite_positive(post_time):
         return False
     try:
-        post_dt = datetime.fromtimestamp(float(post_time), tz=timezone.utc).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
+        post_dt = datetime.fromtimestamp(float(post_time), tz=UTC).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
         post_tod = (post_dt.hour, post_dt.minute)
         if not ((16, 0) <= post_tod <= (20, 15)):
             return False
         if _is_finite_positive(reg_time):
-            reg_dt = datetime.fromtimestamp(float(reg_time), tz=timezone.utc).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
+            reg_dt = datetime.fromtimestamp(float(reg_time), tz=UTC).astimezone(EASTERN_TZ)  # type: ignore[arg-type]
             if post_dt.date() != reg_dt.date() or float(post_time) < float(reg_time):  # type: ignore[arg-type]
                 return False
         return True

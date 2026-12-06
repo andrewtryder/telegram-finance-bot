@@ -6,7 +6,7 @@ import math
 import struct
 import zlib
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from finance_core.domain.calculations import to_finite_float
 
@@ -171,7 +171,7 @@ def render_chart(
                 if ts is not None:
                     x = left + (right - left) * idx / max(total - 1, 1)
                     try:
-                        dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+                        dt = datetime.fromtimestamp(ts, tz=UTC)
                         text(dt.strftime("%b %d"), max(left, min(x - 24, right - 50)), bottom + 8)
                     except (OSError, OverflowError, ValueError):
                         pass

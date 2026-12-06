@@ -7,7 +7,7 @@ import json
 import re
 import secrets
 from collections.abc import Callable
-from typing import Any, Optional
+from typing import Any
 
 from finance_core.domain import CommandResponse
 from finance_core.security import redact_secrets, truncate_telegram_caption, truncate_telegram_text
@@ -44,8 +44,8 @@ def get_env_val(env: Any, key: str, default: str = "") -> str:
 async def timed_fetch(
     fetcher: Any,
     url: str,
-    options: Optional[dict] = None,
-    timeout: float = 10.0,
+    options: dict | None = None,
+    timeout: float = 10.0,  # noqa: ASYNC109 -- bounded wrapper enforces timeout and redacts URLs on TimeoutError
     secrets_to_redact: tuple[str | None, ...] = (),
 ) -> Any:
     if fetcher is None:
@@ -57,7 +57,7 @@ async def timed_fetch(
         except TypeError:
             req = fetcher(url, opts)
         return await asyncio.wait_for(req, timeout=timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         safe_url = redact_secrets(url, secrets_to_redact)
         raise RuntimeError(f"HTTP fetch timed out after {timeout}s: {safe_url}") from None
     except Exception as exc:
@@ -68,7 +68,7 @@ async def timed_fetch(
 async def telegram_call(
     env: Any,
     method: str,
-    body: Optional[dict] = None,
+    body: dict | None = None,
     *,
     fetcher: Any = None,
 ) -> Any:
@@ -124,9 +124,9 @@ async def send_photo_call(
             f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="photo"; filename="chart.png"\r\n'
             f"Content-Type: image/png\r\n\r\n"
-        ).encode("utf-8")
+        ).encode()
         + photo
-        + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        + f"\r\n--{boundary}--\r\n".encode()
     )
 
     response = await timed_fetch(

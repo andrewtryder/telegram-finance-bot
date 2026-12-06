@@ -11,10 +11,10 @@ from .redaction import (
 )
 
 __all__ = [
+    "DEFAULT_EXPENSIVE_COMMANDS",
     "AccessConfigError",
     "AccessMode",
     "AccessPolicy",
-    "DEFAULT_EXPENSIVE_COMMANDS",
     "RateLimitResult",
     "RateLimiter",
     "parse_id_set",

@@ -131,7 +131,7 @@ async def execute_provider_call(coro_func, *args, **kwargs):
     for attempt in range(max_attempts):
         try:
             return await asyncio.wait_for(coro_func(*args, **kwargs), timeout=config.PROVIDER_TIMEOUT)
-        except (asyncio.TimeoutError, Exception) as e:
+        except (TimeoutError, Exception) as e:
             last_ex = e
             logger.warning(f"Provider call failed (attempt {attempt + 1}/{max_attempts}): {e}")
             if attempt < max_attempts - 1:

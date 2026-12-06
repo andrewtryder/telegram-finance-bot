@@ -6,7 +6,7 @@ import hmac
 import json
 import re
 import urllib.parse
-from typing import Any, Optional
+from typing import Any
 
 from cloudflare.providers import YahooHTTPProvider
 from cloudflare.telegram_client import (
@@ -56,8 +56,8 @@ RATE_LIMITER = RateLimiter(user_cooldown=2.0)
 
 async def timed_fetch(
     url: str,
-    options: Optional[dict] = None,
-    timeout: float = 10.0,
+    options: dict | None = None,
+    timeout: float = 10.0,  # noqa: ASYNC109 -- Fetcher protocol adapter forwarding explicit timeout
     secrets: tuple[str | None, ...] = (),
 ) -> Any:
     return await _client_timed_fetch(cf_fetch, url, options=options, timeout=timeout, secrets_to_redact=secrets)
@@ -75,7 +75,7 @@ def same_secret(actual: str, expected: str) -> bool:
     return hmac.compare_digest(actual.encode("utf-8"), expected.encode("utf-8"))
 
 
-async def telegram(env: Any, method: str, body: Optional[dict] = None) -> Any:
+async def telegram(env: Any, method: str, body: dict | None = None) -> Any:
     return await telegram_call(env, method, body, fetcher=cf_fetch)
 
 

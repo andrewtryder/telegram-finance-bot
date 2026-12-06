@@ -2,7 +2,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from bot.worker_chart import render_chart
+from finance_core.presentation.chart import render_chart
 
 
 def test_chart_is_valid_png_and_handles_missing_values():

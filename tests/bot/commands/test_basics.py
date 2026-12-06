@@ -95,7 +95,7 @@ async def test_setup_commands():
     application.bot.delete_my_commands = AsyncMock()
     await main.setup_commands(application)
     assert application.bot.delete_my_commands.call_count == 3
-    private_call, group_call, default_call = application.bot.delete_my_commands.call_args_list
+    private_call, group_call, _default_call = application.bot.delete_my_commands.call_args_list
     assert isinstance(private_call.kwargs["scope"], BotCommandScopeAllPrivateChats)
     assert isinstance(group_call.kwargs["scope"], BotCommandScopeAllGroupChats)
 
@@ -112,5 +112,5 @@ async def test_start_command_with_specific_help(mock_update, mock_context):
     mock_context.args = ["stock"]
     await main.start(mock_update, mock_context)
     mock_update.message.reply_text.assert_called_once()
-    args, kwargs = mock_update.message.reply_text.call_args
+    args, _kwargs = mock_update.message.reply_text.call_args
     assert "Shows a quote snapshot" in args[0]

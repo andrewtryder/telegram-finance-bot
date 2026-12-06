@@ -134,7 +134,7 @@ class AsyncTTLCache:
             self._in_flight.pop(key, None)
 
 
-async def retry_transient(
+async def retry_transient[T](
     operation: Callable[[float], Awaitable[T]],
     *,
     max_attempts: int = 2,
