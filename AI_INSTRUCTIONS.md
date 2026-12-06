@@ -9,7 +9,7 @@ You are an expert Python backend developer maintaining a stateless Telegram fina
 - **Cloudflare Runtime (`cloudflare/`):** Ephemeral Python Worker (`BOT_MODE=webhook`) adapting `YahooHTTPProvider`, `telegram_client`, and Fetch routing via `build/cloudflare/` staged by `cloudflare/build_bundle.py`.
 - **PTB Runtime (`bot/`):** `python-telegram-bot` v22+ with `aiohttp` webhook server (`bot.webhook`, default via `BOT_MODE=webhook` / `Procfile` / `Dockerfile`) and optional local polling (`bot.main` when `BOT_MODE=polling`), backed by `YFinanceProvider`.
 - **Data Providers:** Yahoo Finance only (`YahooHTTPProvider` on Cloudflare HTTP fetch, `YFinanceProvider` via `yfinance` on PTB).
-- **Primary Deployment:** Cloudflare Python Workers Free (`wrangler deploy --keep-vars`) and Railway webhook service (`BOT_MODE=webhook`).
+- **Primary Deployment:** Railway webhook service (`python -m bot.webhook`, `BOT_MODE=webhook`). **Optional Alternative:** Cloudflare Python Workers Free (`wrangler deploy --keep-vars`).
 
 ## Strict Development Rules
 1. **Keep `finance_core/` Stdlib-Only:** Never import `telegram`, `yfinance`, `aiohttp`, `httpx`, `cachetools`, `js`, or `pyodide` inside `finance_core/`.

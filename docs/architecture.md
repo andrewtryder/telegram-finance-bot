@@ -62,4 +62,4 @@ flowchart TB
 ## Health & Readiness Endpoints
 
 - `GET /health`: Lightweight liveness check returning `{"ok": true}` (`200 OK`).
-- `GET /ready`: Validates `Settings` / webhook token, secret format, and `AccessPolicy`; returns `200 OK` when ready or `503 Service Unavailable` when misconfigured.
+- `GET /ready`: Tracks PTB `Application` lifecycle readiness; returns `200 OK` (`{"ok": true, "ready": true}`) after `Application.start()` completes and `503 Service Unavailable` (`{"ok": false, "ready": false}`) during boot or graceful shutdown. Startup `Settings` and `AccessPolicy` validation fail fast before the HTTP server binds.

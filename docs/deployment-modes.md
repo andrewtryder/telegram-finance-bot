@@ -1,11 +1,11 @@
 # Telegram Finance Bot: Deployment Modes & Migration Guide
 
-A comprehensive, beginner-friendly guide to configuring, running, and switching the Telegram Finance Bot across hosting environments and transport modes:
+A comprehensive guide to configuring, running, verifying, and switching the Telegram Finance Bot across hosting environments and transport modes:
 
-1. **Cloudflare Workers** (Webhook — Recommended primary production deployment)
-2. **Railway** (Webhook — Serverless / App-Sleeping or standard)
-3. **Railway** (Long Polling — Persistent container)
-4. **Local / Docker** (Development & testing via polling or tunnels)
+1. **Railway** (Webhook — **Primary production deployment**, Serverless / App-Sleeping or standard)
+2. **Cloudflare Workers** (Webhook — **Optional supported serverless alternative**)
+3. **Railway** (Long Polling — Supported non-recommended persistent container)
+4. **Local / Docker** (Development & testing via polling or local webhooks)
 
 ---
 
@@ -52,12 +52,118 @@ The Telegram Bot API supports two mutually exclusive delivery mechanisms for del
 - **Local / Docker:** Can run long polling (`python -m bot.main`) with no public ingress needed, or webhook mode (`python -m bot.webhook`) via an HTTPS tunnel (e.g., ngrok or Cloudflare Tunnel).
 
 > [!TIP]
-> **Recommended Production Configuration:**  
-> Run **Cloudflare Workers in Webhook mode**. It executes purely on incoming requests, utilizes Cloudflare's Free tier (up to 100,000 requests/day at zero ongoing compute cost), and requires no persistent virtual machine.
+> **Primary Production Configuration:**  
+> Run **Railway in Webhook mode** (`BOT_MODE=webhook`, `python -m bot.webhook`). It supports zero-downtime rolling deploys, optional Railway Serverless / App-Sleeping, structured JSON logging, and Honeybadger error reporting with zero database or volume dependencies. **Cloudflare Workers** remains an optional supported zero-cost serverless alternative.
 
 ---
 
-## 2. Cloudflare Workers Webhook Setup (Recommended)
+## 2. Railway Webhook Setup (Primary Production)
+
+Railway runs the stateless bot as a containerized Python service using the repository's `Dockerfile` and `bot.webhook` server (`Procfile`: `web: python -m bot.webhook`).
+
+### Required & Optional Configuration
+
+Configure these environment variables in Railway **Service → Variables**:
+
+```env
+BOT_MODE=webhook
+TELEGRAM_BOT_TOKEN=<your-bot-token>
+TELEGRAM_WEBHOOK_SECRET=<your-webhook-secret>
+DROP_PENDING_UPDATES=false
+ACCESS_MODE=public
+```
+
+Optional variables (with defaults):
+- `PORT`: Injected automatically by Railway (defaults to `8080`; container binds `0.0.0.0:$PORT`).
+- `ALLOWED_CHAT_IDS`: Required non-empty comma-separated integer chat IDs when `ACCESS_MODE=private`.
+- `ADMIN_USER_IDS`: Optional comma-separated integer Telegram user IDs allowed to run `/admin stats` (private chats only).
+- `HONEYBADGER_API_KEY` / `HONEYBADGER_ENVIRONMENT`: Error reporting (defaults to `RAILWAY_ENVIRONMENT` or `development`).
+- `LOG_LEVEL` (`INFO`) / `LOG_FORMAT` (auto-defaults to `json` when `RAILWAY_ENVIRONMENT` is set).
+- `PROVIDER_TIMEOUT` (`10.0`), `INITIAL_BACKOFF` (`0.5`), `PROVIDER_MAX_ATTEMPTS` (`2`), `RATE_LIMIT_COOLDOWN` (`2.0`), `CACHE_MAXSIZE` (`200`), `CACHE_TTL_SECONDS` (`45.0`).
+
+### Step-by-Step Setup
+
+1. **Create or Connect Service in Railway:**
+   - In the [Railway Dashboard](https://railway.app), open your project.
+   - Click **+ New** $\rightarrow$ **GitHub Repo** $\rightarrow$ Select `telegram-finance-bot`.
+   - Railway automatically detects the root `Dockerfile`.
+
+2. **Configure Environment Variables:**
+   Under **Variables**, add:
+   - `BOT_MODE`: `webhook`
+   - `TELEGRAM_BOT_TOKEN`: Your bot token from @BotFather.
+   - `TELEGRAM_WEBHOOK_SECRET`: Secure random string (`[A-Za-z0-9_-]{1,256}`).
+   - `DROP_PENDING_UPDATES`: `false`
+   - `ACCESS_MODE`: `public` or `private`
+   - *(Required if `ACCESS_MODE=private`)* `ALLOWED_CHAT_IDS`, and *(Optional)* `ADMIN_USER_IDS`.
+
+3. **Verify the Docker Entrypoint:**
+   The `Dockerfile` contains:
+   ```dockerfile
+   CMD ["sh", "-c", "case \"${BOT_MODE:-webhook}\" in polling) exec python -m bot.main ;; webhook) exec python -m bot.webhook ;; *) echo 'Invalid BOT_MODE' >&2; exit 1 ;; esac"]
+   ```
+   When `BOT_MODE=webhook` (the default), Railway executes `python -m bot.webhook` (matching `Procfile`: `web: python -m bot.webhook`), starting an `aiohttp` web server on `0.0.0.0:${PORT:-8080}`.
+
+4. **Generate a Public Domain:**
+   - Navigate to **Service Settings** $\rightarrow$ **Networking** $\rightarrow$ **Public Networking**.
+   - Click **Generate Domain** (e.g. `https://telegram-finance-bot-production.up.railway.app`).
+
+5. **Verify Health & Readiness Checks:**
+   ```bash
+   curl -sS https://<your-railway-domain>.up.railway.app/health
+   curl -sS https://<your-railway-domain>.up.railway.app/ready
+   ```
+   Expected `/health` response (`200 OK`):
+   ```json
+   {"ok": true}
+   ```
+   Expected `/ready` response (`200 OK` after `Application.start()` completes):
+   ```json
+   {"ok": true, "ready": true}
+   ```
+   During boot or graceful `SIGTERM` shutdown, `/ready` returns HTTP `503` (`{"ok": false, "ready": false}`). Invalid startup configuration (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `BOT_MODE`, or `AccessPolicy`) fails fast with a non-zero exit code before binding.
+
+6. **Register the Webhook with Telegram (Initial Setup Only):**
+   > [!NOTE]
+   > If you already have a working Railway webhook deployment and only push application code updates while keeping the same domain and `TELEGRAM_WEBHOOK_SECRET`, **do not** delete or re-register the webhook. Telegram preserves pending updates automatically during restarts.
+   ```bash
+   export TELEGRAM_BOT_TOKEN="<your-bot-token>"
+   export TELEGRAM_WEBHOOK_SECRET="<your-webhook-secret>"
+   export WEBHOOK_URL="https://<your-railway-domain>.up.railway.app/webhook"
+
+   uv run python -m bot.manage_webhook register
+   ```
+
+7. **Verify Registration:**
+   ```bash
+   uv run python -m bot.manage_webhook info
+   ```
+   Ensure the `url` field displays your Railway domain and `last_error_message` is absent.
+
+8. **Test Telegram Commands:**
+   Send `/start`, `/stock MSFT`, `/compare AAPL GOOG`, and `/chart AAPL` to your bot.
+
+### Railway Configuration Migration (Upgrading Pre-Refactor Deployments)
+
+When upgrading an existing Railway webhook deployment to the refactored codebase:
+- **Zero breaking changes for standard public/private deployments** when `BOT_MODE=webhook` and `TELEGRAM_WEBHOOK_SECRET` are already set.
+- **Explicit `ACCESS_MODE` recommended:** If you previously left `ALLOWED_CHAT_IDS` unset or `"0"` for public mode, set `ACCESS_MODE=public` explicitly to silence startup deprecation warnings. If you previously set `ALLOWED_CHAT_IDS` to specific chat IDs, set `ACCESS_MODE=private` explicitly (ensure no non-integer tokens or `0` are in `ALLOWED_CHAT_IDS`, because `AccessPolicy` now fails closed on malformed tokens).
+- **Retire legacy DB/feature variables:** `STORAGE_BACKEND`, `WATCHLIST_ENABLED`, `ALERTS_ENABLED`, and `DATA_DIR` are obsolete and can be removed from Railway Variables (no database or volume is used).
+- **CI/CD secret sync safety:** `.github/workflows/ci-cd.yml` (`workflow_dispatch` with `deploy_target=railway`) skips unset/empty GitHub secrets so manual deploys do not overwrite live Railway variables with blank values.
+
+### Railway Serverless / App-Sleeping Configuration
+
+Railway provides an optional **Serverless** (App-Sleeping) toggle under:
+**Service Settings** $\rightarrow$ **Deploy** $\rightarrow$ **Serverless** (or **App Sleeping**).
+
+- **How it works:** Railway bases sleeping on the absence of incoming HTTP requests and outbound network activity. When an application remains idle (typically after 5–10 minutes of inactivity), Railway puts the container to sleep to conserve resources. When Telegram delivers an incoming webhook `POST`, Railway wakes the container to process the request.
+- **Cost implications:** Reduces billable vCPU and memory hours during idle hours (nights, weekends). However, Railway charges a base platform fee or usage minimum depending on your plan tier; Serverless does not guarantee absolute zero billing.
+- **Cold Starts & Latency:** Container wake-up duration is not guaranteed and varies depending on base image startup and network conditions. Cold starts can occasionally introduce noticeable response latency or produce transient gateway timeouts (HTTP 502/504) if initialization exceeds Telegram's immediate connection timeout.
+- **Telegram Retries & Queued Update Retention:** Telegram attempts to redeliver updates after an unsuccessful webhook request, but does not guarantee a specific retry schedule or backoff window. Telegram retains unconfirmed pending updates in its queue for **up to 24 hours**; if the webhook endpoint remains unreachable or continues failing, updates older than 24 hours expire and are permanently dropped. Do not rely on retries indefinitely—ensure your service returns HTTP 200 promptly.
+
+---
+
+## 3. Cloudflare Workers Webhook Setup (Optional Alternative)
 
 Cloudflare Workers run the bot as a serverless Python script triggered by Telegram webhook POST requests.
 
@@ -172,97 +278,13 @@ Cloudflare Workers configure secrets via the Wrangler CLI and non-secret variabl
   The Worker's route router only accepts `POST` on `/webhook`. Browser visits send `GET` requests; the Worker rejects them with HTTP 404 by design. Only `GET /health` is designed for browser or curl inspection.
 - **HTTP 403 Forbidden on Webhook POST:**  
   The `X-Telegram-Bot-Api-Secret-Token` header sent in the request does not match the `TELEGRAM_WEBHOOK_SECRET` stored in the Worker. Verify the secret configured in `wrangler secret put` matches the secret passed to `bot.manage_webhook register`.
-- **HTTP 503 Service Unavailable:**  
-  Indicates missing credentials (the Worker cannot find `TELEGRAM_BOT_TOKEN` or `TELEGRAM_WEBHOOK_SECRET`), or upstream market data providers are temporarily unreachable. Check Worker logs using:
-  ```bash
-  npx wrangler tail
-  ```
+   - **HTTP 503 Service Unavailable:**  
+     Indicates missing credentials (the Worker cannot find `TELEGRAM_BOT_TOKEN` or `TELEGRAM_WEBHOOK_SECRET`), or upstream market data providers are temporarily unreachable. Check Worker logs using:
+     ```bash
+     npx wrangler tail
+     ```
 - **Why Cloudflare cannot run `BOT_MODE=polling`:**  
   Cloudflare Workers execute serverless handlers strictly in response to incoming HTTP events. A polling bot requires a persistent Python process running an infinite `while True:` loop calling `getUpdates`. Cloudflare Workers automatically terminate when all active request promises resolve, making long polling technically impossible.
-
----
-
-## 3. Railway Webhook Setup
-
-Railway can run the bot as a containerized Python service using the repository's `Dockerfile` and `bot.webhook` server.
-
-### Required Configuration
-
-Configure these environment variables in your Railway Project Settings:
-
-```env
-BOT_MODE=webhook
-TELEGRAM_BOT_TOKEN=<your-bot-token>
-TELEGRAM_WEBHOOK_SECRET=<your-webhook-secret>
-DROP_PENDING_UPDATES=false
-PORT=8080
-```
-
-### Step-by-Step Setup
-
-1. **Create or Connect Service in Railway:**
-   - In the [Railway Dashboard](https://railway.app), open your project.
-   - Click **+ New** $\rightarrow$ **GitHub Repo** $\rightarrow$ Select `telegram-finance-bot`.
-   - Railway automatically detects the root `Dockerfile`.
-
-2. **Configure Environment Variables:**
-   Under **Variables**, add:
-   - `BOT_MODE`: `webhook`
-   - `TELEGRAM_BOT_TOKEN`: Your bot token from @BotFather.
-   - `TELEGRAM_WEBHOOK_SECRET`: Secure random string (`[A-Za-z0-9_-]{1,256}`).
-   - `DROP_PENDING_UPDATES`: `false`
-   - *(Recommended)* `ACCESS_MODE`: `public` or `private`
-   - *(Required if `ACCESS_MODE=private`)* `ALLOWED_CHAT_IDS`, and *(Optional)* `ADMIN_USER_IDS`.
-
-3. **Verify the Docker Entrypoint:**
-   The `Dockerfile` contains:
-   ```dockerfile
-   CMD ["sh", "-c", "case \"${BOT_MODE:-webhook}\" in polling) exec python -m bot.main ;; webhook) exec python -m bot.webhook ;; *) echo 'Invalid BOT_MODE' >&2; exit 1 ;; esac"]
-   ```
-   When `BOT_MODE=webhook`, Railway executes `python -m bot.webhook` (also configured as `web: python -m bot.webhook` in `Procfile`), starting an `aiohttp` web server on `0.0.0.0:${PORT:-8080}`.
-
-4. **Generate a Public Domain:**
-   - Navigate to **Service Settings** $\rightarrow$ **Networking** $\rightarrow$ **Public Networking**.
-   - Click **Generate Domain** (e.g. `https://telegram-finance-bot-production.up.railway.app`).
-
-5. **Verify the Health & Readiness Checks:**
-   ```bash
-   curl -sS https://<your-railway-domain>.up.railway.app/health
-   curl -sS https://<your-railway-domain>.up.railway.app/ready
-   ```
-   Expected response (`200 OK` when ready):
-   ```json
-   {"ok": true}
-   ```
-   `/ready` verifies webhook runtime configuration (token, webhook secret, and `AccessPolicy`) and returns HTTP `503` if configuration is invalid.
-
-6. **Register the Webhook with Telegram:**
-   ```bash
-   export TELEGRAM_BOT_TOKEN="<your-bot-token>"
-   export TELEGRAM_WEBHOOK_SECRET="<your-webhook-secret>"
-   export WEBHOOK_URL="https://<your-railway-domain>.up.railway.app/webhook"
-
-   uv run python -m bot.manage_webhook register
-   ```
-
-7. **Verify Registration:**
-   ```bash
-   uv run python -m bot.manage_webhook info
-   ```
-   Ensure the `url` field displays your Railway domain.
-
-8. **Test Telegram Commands:**
-   Send `/stock MSFT` or `/compare AAPL GOOG` to your bot.
-
-### Railway Serverless / App-Sleeping Configuration
-
-Railway provides an optional **Serverless** (App-Sleeping) toggle under:
-**Service Settings** $\rightarrow$ **Deploy** $\rightarrow$ **Serverless** (or **App Sleeping**).
-
-- **How it works:** Railway bases sleeping on the absence of incoming HTTP requests and outbound network activity. When an application remains idle (typically after 5–10 minutes of inactivity), Railway puts the container to sleep to conserve resources. When Telegram delivers an incoming webhook `POST`, Railway wakes the container to process the request.
-- **Cost implications:** Reduces billable vCPU and memory hours during idle hours (nights, weekends). However, Railway charges a base platform fee or usage minimum depending on your plan tier; Serverless does not guarantee absolute zero billing.
-- **Cold Starts & Latency:** Container wake-up duration is not guaranteed and varies depending on base image startup and network conditions. Cold starts can occasionally introduce noticeable response latency or produce transient gateway timeouts (HTTP 502/504) if initialization exceeds Telegram's immediate connection timeout.
-- **Telegram Retries & Queued Update Retention:** Telegram attempts to redeliver updates after an unsuccessful webhook request, but does not guarantee a specific retry schedule or backoff window. Telegram retains unconfirmed pending updates in its queue for **up to 24 hours**; if the webhook endpoint remains unreachable or continues failing, updates older than 24 hours expire and are permanently dropped. Do not rely on retries indefinitely—ensure your service returns HTTP 200 promptly.
 
 ---
 
@@ -700,5 +722,6 @@ Switching Railway from Webhook mode to Long Polling mode.
 6. **Best-Effort Deduplication & Rate Limiting (Stateless Limits):**  
    Update deduplication and user cooldown rate limiting operate in bounded memory per process or Cloudflare Worker isolate. They prevent duplicate/burst work within an active instance or isolate, but do not span multiple replicas, isolates, or cold restarts.
 7. **Instant Rollback:**  
-   If a migration fails or the new target experiences issues, rollback is instantaneous: simply re-register the previously working webhook URL using `bot.manage_webhook register`, or start your backup poller after calling `bot.manage_webhook remove`.
+   - **Railway Same-Host Rollback (Recommended for code regressions):** In the Railway Dashboard (**Deployments** tab), click **Rollback** on the previous healthy deployment (keeps your existing Railway domain and Telegram webhook registration untouched without losing queued updates), or `git revert` the regression commit on `main` and push.
+   - **Cross-Platform Rollback:** If switching hosts fails, simply re-register the previously working webhook URL using `bot.manage_webhook register`, or start your backup poller after calling `bot.manage_webhook remove`.
 

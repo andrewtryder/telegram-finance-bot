@@ -12,7 +12,7 @@
 
 A fast, lightweight, and completely **stateless** Telegram finance bot providing real-time and extended-hours stock quotes, major market indices, U.S. market futures, cryptocurrency quotes, symbol search, company fundamentals, news, and charts.
 
-Built around a shared Python 3.12+ standard-library core (`finance_core/`) with thin runtime adapters for **Cloudflare Workers Free** (`cloudflare/`, zero ongoing hosting costs) and **Railway / Docker / local** (`bot/`, webhook by default or polling). See [`docs/architecture.md`](docs/architecture.md) for architecture details.
+Built around a shared Python 3.12+ standard-library core (`finance_core/`) with thin runtime adapters for **Railway / Docker / local** (`bot/`, webhook by default via `python -m bot.webhook`, or polling via `python -m bot.main`) and an optional **Cloudflare Workers Free** deployment (`cloudflare/`). See [`docs/architecture.md`](docs/architecture.md) for architecture details.
 
 ![Telegram Financial Bot in action](https://raw.githubusercontent.com/andrewtryder/telegram-finance-bot/main/docs/screenshot.png)
 
@@ -38,14 +38,13 @@ Built around a shared Python 3.12+ standard-library core (`finance_core/`) with 
 
 The bot is entirely stateless and requires **no database, no persistent volumes, no cron jobs, and no background workers**:
 
-| Target | Transport | Database | Recommended | Notes |
+| Target | Transport | Database | Role | Notes |
 |---|:---:|:---:|:---:|---|
-| **Cloudflare Workers** | Webhook | None | **Yes (Primary)** | Zero cost on Workers Free tier. Ephemeral Python serverless handler. |
-| **Railway Serverless** | Webhook | None | Optional | Automatically sleeps when idle (~5m inactive) to reduce compute usage. |
-| **Railway Standard** | Webhook | None | Optional | Stays awake; continuous container runtime. |
-| **Railway** | Polling | None | Optional | Requires an always-on persistent process (higher cost; not recommended). |
-| **Local / Docker** | Webhook | None | Supported | For local webhook testing via an HTTPS tunnel (e.g. ngrok or Cloudflare Tunnel). |
-| **Local / Dev** | Polling | None | Supported | Fastest way to run locally without public HTTPS URLs or tunnels. |
+| **Railway (Standard or Serverless)** | Webhook | None | **Primary Production** | Runs `python -m bot.webhook` (`BOT_MODE=webhook`). Optional App-Sleeping reduces idle compute usage. |
+| **Cloudflare Workers** | Webhook | None | Optional Alternative | Zero cost on Workers Free tier. Ephemeral Python serverless handler (`cloudflare/worker.py`). |
+| **Railway** | Polling | None | Supported (Not Recommended) | Requires an always-on persistent process (`BOT_MODE=polling`, 1 replica, higher cost). |
+| **Local / Docker** | Webhook | None | Supported (Dev) | For local webhook testing via an HTTPS tunnel (e.g. ngrok or Cloudflare Tunnel). |
+| **Local / Dev** | Polling | None | Supported (Dev) | Fastest way to run locally (`BOT_MODE=polling`) without public HTTPS URLs or tunnels. |
 
 > [!TIP]
 > 📖 **Comprehensive Deployment & Migration Guide:**  
@@ -67,9 +66,58 @@ The bot provides extended-hours pricing whenever the market data provider makes 
 
 ---
 
-## Primary Deployment: Cloudflare Workers (Free)
+## Primary Production Deployment: Railway (Webhooks)
 
-The bot runs as a pure Python Worker using Cloudflare's `python_workers` compatibility runtime. It executes on demand in response to Telegram webhooks with zero database overhead.
+The primary production configuration runs the stateless `aiohttp` + `python-telegram-bot` webhook server (`python -m bot.webhook`) inside the repository `Dockerfile` (`Procfile`: `web: python -m bot.webhook`).
+
+### 1. Required & Recommended Railway Variables
+
+Set these in Railway **Service → Variables**:
+
+- `BOT_MODE=webhook`
+- `TELEGRAM_BOT_TOKEN=<your-bot-token>`
+- `TELEGRAM_WEBHOOK_SECRET=<your-webhook-secret>` (`[A-Za-z0-9_-]{1,256}`)
+- `DROP_PENDING_UPDATES=false`
+- `ACCESS_MODE=public` (or `ACCESS_MODE=private` with non-empty integer `ALLOWED_CHAT_IDS`)
+- Optional: `ADMIN_USER_IDS`, `HONEYBADGER_API_KEY`, `HONEYBADGER_ENVIRONMENT=production`, `LOG_LEVEL=INFO`, `LOG_FORMAT=json`
+
+> [!NOTE]
+> Railway automatically injects `PORT` and `RAILWAY_ENVIRONMENT`. The server binds `0.0.0.0:$PORT` (default `8080`) and automatically defaults `LOG_FORMAT` to `json` when `RAILWAY_ENVIRONMENT` is set.
+
+### 2. Deploy & Verify
+
+1. Push to `main` (or run GitHub Actions **Workflow Dispatch → `railway`**). Code-only updates to an existing Railway webhook service **do not** require deleting or re-registering your Telegram webhook as long as your domain and `TELEGRAM_WEBHOOK_SECRET` stay unchanged.
+2. Verify health and readiness:
+   ```bash
+   curl -sS https://<your-railway-domain>.up.railway.app/health
+   # {"ok": true}
+   curl -sS https://<your-railway-domain>.up.railway.app/ready
+   # {"ok": true, "ready": true}
+   ```
+3. Only if setting up a new Railway domain or changing secrets, register the webhook with Telegram:
+   ```bash
+   WEBHOOK_URL="https://<your-railway-domain>.up.railway.app/webhook" \
+   TELEGRAM_WEBHOOK_SECRET="<your-webhook-secret>" \
+     uv run python -m bot.manage_webhook register
+   ```
+4. Inspect webhook registration:
+   ```bash
+   uv run python -m bot.manage_webhook info
+   ```
+
+### 3. Optional Railway Serverless / App-Sleeping
+
+In Railway Service Settings, you may optionally enable **App Sleeping / Serverless**:
+
+- **How it works:** When no requests arrive for ~5–10 minutes, Railway puts the container to sleep to reduce billable CPU/memory time.
+- **Zero background traffic:** The bot has no background pollers, metrics-push loops, or alert crons while idle, allowing the container to sleep uninterrupted.
+- **Cold starts:** The first Telegram request to a sleeping container may take a few seconds to wake; Telegram retries transient delivery failures automatically.
+
+---
+
+## Optional Alternative Deployment: Cloudflare Workers (Free)
+
+The bot also runs as a pure Python Worker using Cloudflare's `python_workers` compatibility runtime with zero database overhead.
 
 ### 1. Prerequisites
 
@@ -85,7 +133,7 @@ npx wrangler secret put TELEGRAM_BOT_TOKEN
 npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
 ```
 
-The webhook secret must contain 1–256 ASCII characters (`[A-Za-z0-9_-]`). Optionally set `ALLOWED_CHAT_IDS` and `ADMIN_USER_IDS` secrets as comma-separated integers.
+The webhook secret must contain 1–256 ASCII characters (`[A-Za-z0-9_-]`). Optionally set `ACCESS_MODE` (`public` or `private`), `ALLOWED_CHAT_IDS`, and `ADMIN_USER_IDS`.
 
 For local emulation: create `.dev.vars` (never committed to git) and run `npx wrangler dev`.
 
@@ -101,65 +149,20 @@ Your Worker URL will be: `https://<worker-name>.<subdomain>.workers.dev`.
 
 ### 4. Register Telegram Webhook
 
-Use the built-in management CLI to register your Worker endpoint with Telegram:
-
 ```bash
 export TELEGRAM_BOT_TOKEN="<bot-token>"
 export TELEGRAM_WEBHOOK_SECRET="<webhook-secret>"
 export WEBHOOK_URL="https://<worker-name>.<subdomain>.workers.dev/webhook"
 
 uv run python -m bot.manage_webhook register
-```
-
-To inspect webhook delivery status:
-```bash
 uv run python -m bot.manage_webhook info
 ```
 
 ---
 
-## Optional Deployment: Railway & Serverless App-Sleeping
+## Quickstart: Local Development (Polling or Webhooks)
 
-Railway can run the stateless bot via its Python HTTP webhook server (`bot.webhook`).
-
-### 1. Deploy via Webhook Mode
-
-1. Deploy from this repository to Railway.
-2. Set environment variables:
-   - `BOT_MODE=webhook`
-   - `TELEGRAM_BOT_TOKEN=...`
-   - `TELEGRAM_WEBHOOK_SECRET=...`
-3. Generate a Railway public domain (e.g. `https://mybot.up.railway.app`).
-4. Register the webhook with Telegram:
-   ```bash
-   WEBHOOK_URL="https://mybot.up.railway.app/webhook" uv run python -m bot.manage_webhook register
-   ```
-
-### 2. Enabling Railway Serverless / App-Sleeping
-
-In Railway Service Settings, enable **App Sleeping / Serverless**.
-
-- **How it works:** When no requests arrive for ~5 minutes, Railway suspends the container to 0 replicas, reducing billable CPU/memory time.
-- **Zero background traffic:** The bot has no background pollers, metrics-push loops, or alert crons while idle, allowing the container to sleep uninterrupted.
-- **Cold starts:** The first Telegram request to a sleeping container may take a few seconds to boot up. Telegram's automated webhook retries ensure updates are delivered reliably.
-
-### 3. Optional Long Polling
-
-For environments where continuous operation is explicitly acceptable:
-
-```env
-BOT_MODE=polling
-TELEGRAM_BOT_TOKEN=...
-```
-
-> [!WARNING]
-> Before running in polling mode, remove any registered webhook with `uv run python -m bot.manage_webhook remove`. Telegram will reject polling while a webhook is active. Ensure exactly 1 replica is running.
-
----
-
-## Quickstart: Local Development
-
-1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token (use a separate dev bot token from production).
 2. Clone repository and install dependencies with [uv](https://docs.astral.sh/uv/):
    ```bash
    uv sync --locked
@@ -168,11 +171,16 @@ TELEGRAM_BOT_TOKEN=...
    ```bash
    cp .env.example .env
    ```
-4. Set `TELEGRAM_BOT_TOKEN` in `.env`.
-5. Run locally in polling mode:
+4. Set `TELEGRAM_BOT_TOKEN` in `.env` and run locally in **polling mode**:
    ```bash
    BOT_MODE=polling uv run python -m bot.main
    ```
+   *(Before starting a poller, ensure no webhook is active on your dev token via `uv run python -m bot.manage_webhook remove`.)*
+5. Or test **local webhook mode** with an HTTPS tunnel:
+   ```bash
+   BOT_MODE=webhook TELEGRAM_WEBHOOK_SECRET=local-dev-secret-123 uv run python -m bot.webhook
+   ```
+   See [`docs/deployment-modes.md`](docs/deployment-modes.md) for tunnel setup, configuration migration, troubleshooting, and rollback procedures.
 
 ---
 
@@ -214,7 +222,7 @@ npx --yes wrangler@4 deploy --dry-run
 ## CI/CD & Security Analysis
 
 - **Automated Validation:** Every push and pull request runs `ruff check`, `ruff format --check`, `mypy finance_core/`, `pytest` (with `>= 80%` branch+line coverage enforcement), `wrangler deploy --dry-run`, and a Docker build + import smoke test.
-- **Manual Deployments:** Deployments to Cloudflare or Railway are strictly manual via **Workflow Dispatch** (`none`, `cloudflare`, or `railway`). No credentials are committed or required for tests.
+- **Manual Deployments:** Deployments to Railway or Cloudflare are strictly manual via **Workflow Dispatch** (`none`, `railway`, or `cloudflare`), or via Railway's native GitHub integration on `main`. No credentials are committed or required for tests.
 - **CodeQL Analysis:** GitHub CodeQL scans Python and GitHub Actions workflows with zero JavaScript overhead.
 
 ---
