@@ -24,6 +24,7 @@ WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 
 # Copy application source
+COPY finance_core/ ./finance_core/
 COPY bot/ ./bot/
 
 RUN adduser --disabled-password --gecos "" botuser \

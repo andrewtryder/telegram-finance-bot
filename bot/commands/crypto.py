@@ -20,8 +20,7 @@ async def crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("Ignoring /crypto update without an effective message")
         return
 
-    command_text = message.text
-    logger.info(f"Command received: {command_text} from {update.effective_user.first_name}")
+    logger.info("Command received: /crypto")
 
     if not context.args:
         await message.reply_text(

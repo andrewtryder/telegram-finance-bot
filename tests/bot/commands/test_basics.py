@@ -13,7 +13,17 @@ from telegram import (
 from telegram.constants import ChatType
 from telegram.ext import Application, ContextTypes
 
+from bot import config
 from bot.commands import basics as main
+from bot.utils import USER_COOLDOWNS
+
+
+@pytest.fixture(autouse=True)
+def reset_states():
+    config.ALLOWED_CHAT_IDS.clear()
+    config.ACCESS_MODE = ""
+    config.ACCESS_CONFIG_ERROR = None
+    USER_COOLDOWNS.clear()
 
 
 def test_help_indicates_retired_features():
@@ -29,6 +39,7 @@ def test_help_indicates_retired_features():
 def mock_update():
     update = MagicMock(spec=Update)
     update.effective_user = MagicMock(spec=User)
+    update.effective_user.id = 11111
     update.effective_user.first_name = "TestUser"
     update.message = AsyncMock(spec=Message)
     update.message.reply_text = AsyncMock()

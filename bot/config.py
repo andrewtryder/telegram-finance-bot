@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 
 from dotenv import load_dotenv
 
+from finance_core.security import AccessConfigError, AccessPolicy, redact_secrets
+
 # Load environment variables
 load_dotenv()
 
@@ -73,34 +75,74 @@ if os.getenv("ALERTS_ENABLED"):
     logger.warning("ALERTS_ENABLED is deprecated. Price alerts have been retired; the bot is now fully stateless.")
 
 
+ACCESS_MODE = os.getenv("ACCESS_MODE", "").strip().lower()
+ACCESS_CONFIG_ERROR: str | None = None
+
+ALLOWED_CHAT_IDS: set[int] = set()
+ADMIN_USER_IDS: set[int] = set()
+
+ALLOWED_CHAT_IDS_ENV = os.getenv("ALLOWED_CHAT_IDS")
+ADMIN_USER_IDS_ENV = os.getenv("ADMIN_USER_IDS")
+
+try:
+    _initial_policy = AccessPolicy.from_values(ACCESS_MODE, ALLOWED_CHAT_IDS_ENV, ADMIN_USER_IDS_ENV)
+    for _warning in _initial_policy.warnings:
+        logger.warning(_warning)
+    ALLOWED_CHAT_IDS = set(_initial_policy.allowed_chat_ids)
+    ADMIN_USER_IDS = set(_initial_policy.admin_user_ids)
+    if (
+        not ACCESS_MODE
+        and ALLOWED_CHAT_IDS_ENV
+        and "0" in [p.strip().strip("'\"") for p in ALLOWED_CHAT_IDS_ENV.split(",") if p.strip()]
+    ):
+        ALLOWED_CHAT_IDS.add(0)
+except AccessConfigError as _exc:
+    ACCESS_CONFIG_ERROR = str(_exc)
+    logger.error("Invalid access configuration: %s", ACCESS_CONFIG_ERROR)
+
+
+def get_access_policy(allowed_override: set[int] | None = None) -> AccessPolicy:
+    """Build an AccessPolicy from current config state, failing closed on invalid settings."""
+    if ACCESS_CONFIG_ERROR:
+        raise AccessConfigError(ACCESS_CONFIG_ERROR)
+
+    allowed = ALLOWED_CHAT_IDS if allowed_override is None else allowed_override
+    mode = (ACCESS_MODE or "").strip().lower()
+
+    if mode == "private":
+        if not allowed or 0 in allowed:
+            raise AccessConfigError("ACCESS_MODE=private requires non-empty non-zero ALLOWED_CHAT_IDS.")
+        return AccessPolicy(
+            mode="private",
+            allowed_chat_ids=frozenset(allowed),
+            admin_user_ids=frozenset(ADMIN_USER_IDS),
+        )
+    if mode == "public":
+        return AccessPolicy(
+            mode="public",
+            allowed_chat_ids=frozenset(),
+            admin_user_ids=frozenset(ADMIN_USER_IDS),
+        )
+    if mode == "":
+        if not allowed or 0 in allowed:
+            return AccessPolicy(
+                mode="public",
+                allowed_chat_ids=frozenset(),
+                admin_user_ids=frozenset(ADMIN_USER_IDS),
+            )
+        return AccessPolicy(
+            mode="private",
+            allowed_chat_ids=frozenset(allowed),
+            admin_user_ids=frozenset(ADMIN_USER_IDS),
+        )
+    raise AccessConfigError("ACCESS_MODE must be 'public' or 'private'.")
+
+
 def validate_config() -> None:
     if BOT_MODE not in ("polling", "webhook"):
         raise ValueError("BOT_MODE must be polling or webhook")
+    get_access_policy()
 
-
-# Parse ALLOWED_CHAT_IDS
-ALLOWED_CHAT_IDS = set()
-ALLOWED_CHAT_IDS_ENV = os.getenv("ALLOWED_CHAT_IDS")
-if ALLOWED_CHAT_IDS_ENV:
-    for cid in ALLOWED_CHAT_IDS_ENV.split(","):
-        cid = cid.strip().strip("'\"")
-        if cid:
-            try:
-                ALLOWED_CHAT_IDS.add(int(cid))
-            except ValueError:
-                logger.warning(f"Invalid chat ID in ALLOWED_CHAT_IDS: {cid}")
-
-# Owner user IDs for /admin (separate from chat allowlist)
-ADMIN_USER_IDS = set()
-ADMIN_USER_IDS_ENV = os.getenv("ADMIN_USER_IDS")
-if ADMIN_USER_IDS_ENV:
-    for uid in ADMIN_USER_IDS_ENV.split(","):
-        uid = uid.strip().strip("'\"")
-        if uid:
-            try:
-                ADMIN_USER_IDS.add(int(uid))
-            except ValueError:
-                logger.warning(f"Invalid user ID in ADMIN_USER_IDS: {uid}")
 
 INDEX_MAPPING = {"^GSPC": "S&P 500", "^DJI": "Dow Jones", "^IXIC": "Nasdaq"}
 FUTURES_MAPPING = {"ES=F": "S&P 500 Futures", "NQ=F": "Nasdaq 100 Futures", "YM=F": "Dow Futures"}
@@ -182,6 +224,10 @@ def notify_honeybadger(error: BaseException | None, **context) -> None:
     try:
         from honeybadger import honeybadger
 
-        honeybadger.notify(error, context=context or None)
+        secrets = (TELEGRAM_BOT_TOKEN, HONEYBADGER_API_KEY)
+        sanitized_context = {k: redact_secrets(v, secrets) if isinstance(v, str) else v for k, v in context.items()}
+        honeybadger.notify(error, context=sanitized_context or None)
     except Exception as e:
-        logger.error(f"Failed to notify Honeybadger: {e}")
+        logger.error(
+            "Failed to notify Honeybadger: %s", redact_secrets(str(e), (TELEGRAM_BOT_TOKEN, HONEYBADGER_API_KEY))
+        )

@@ -346,7 +346,7 @@ async def test_cloudflare_all_core_commands(monkeypatch):
         "TELEGRAM_WEBHOOK_SECRET": "secret_token_123",
         "ADMIN_USER_IDS": "777",
     }
-    dummy_msg = {"chat": {"id": 123}, "from": {"id": 777}}
+    dummy_msg = {"chat": {"id": 123, "type": "private"}, "from": {"id": 777}}
 
     async def mock_data_req(path, params, ttl=45):
         if "chart" in path:

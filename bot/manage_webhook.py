@@ -39,10 +39,10 @@ def run(action: str, environ=None, client=httpx) -> dict:
         if not result.get("ok"):
             raise ValueError("Telegram rejected the request.")
         return result
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, ValueError):
         raise RuntimeError(
             "Telegram webhook operation failed. Check credentials, URL and Telegram availability."
-        ) from exc
+        ) from None
 
 
 def main():

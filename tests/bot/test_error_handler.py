@@ -116,10 +116,8 @@ async def test_error_handler_notifies_honeybadger_for_other_errors(mock_context)
     record.assert_called_once()
     notify.assert_called_once_with(
         err,
-        chat_id=99,
         chat_type="private",
-        user_id=42,
-        message_text="/stock AAPL",
+        command="/stock",
     )
     update.effective_message.reply_text.assert_awaited_once_with(
         "An unexpected error occurred. Please try again later."

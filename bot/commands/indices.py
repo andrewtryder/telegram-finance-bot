@@ -19,8 +19,7 @@ async def indices(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("Ignoring /indices update without an effective message")
         return
 
-    command_text = message.text
-    logger.info(f"Command received: {command_text} from {update.effective_user.first_name}")
+    logger.info("Command received: /indices")
 
     blocks = [f"📊 <b>Major Market Indices (Cash)</b>\n{DIVIDER}"]
 

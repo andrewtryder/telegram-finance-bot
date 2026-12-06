@@ -29,8 +29,7 @@ async def stock(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("Ignoring /stock update without an effective message")
         return
 
-    command_text = message.text
-    logger.info(f"Command received: {command_text} from {update.effective_user.first_name}")
+    logger.info("Command received: /stock")
 
     if not context.args:
         await message.reply_text(
@@ -62,8 +61,7 @@ async def stockinfo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("Ignoring /stockinfo update without an effective message")
         return
 
-    command_text = message.text
-    logger.info(f"Command received: {command_text} from {update.effective_user.first_name}")
+    logger.info("Command received: /stockinfo")
 
     if not context.args:
         await message.reply_text(
@@ -149,8 +147,7 @@ async def stocknews(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("Ignoring /stocknews update without an effective message")
         return
 
-    command_text = message.text
-    logger.info(f"Command received: {command_text} from {update.effective_user.first_name}")
+    logger.info("Command received: /stocknews")
 
     if not context.args:
         await message.reply_text(
@@ -212,8 +209,7 @@ async def marketcap(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("Ignoring /marketcap update without an effective message")
         return
 
-    command_text = message.text
-    logger.info(f"Command received: {command_text} from {update.effective_user.first_name}")
+    logger.info("Command received: /marketcap")
 
     if not context.args:
         await message.reply_text(

@@ -19,8 +19,7 @@ async def compare(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("Ignoring /compare update without an effective message")
         return
 
-    command_text = message.text
-    logger.info(f"Command received: {command_text} from {update.effective_user.first_name}")
+    logger.info("Command received: /compare")
 
     if not context.args or len(context.args) < 2 or len(context.args) > 4:
         await message.reply_text(

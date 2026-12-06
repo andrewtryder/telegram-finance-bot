@@ -155,21 +155,25 @@ async def retired_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+@command_guard
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     if message is None:
         logger.warning("Ignoring /start or /help update without an effective message")
         return
 
-    logger.info(f"/start or /help commanded by {update.effective_user.first_name}")
+    logger.info("Command received: /start or /help")
 
     specific_command = None
     if context.args:
         specific_command = context.args[0].lower().strip("/")
 
-    help_text = get_help_text(update.effective_user.first_name, specific_command)
+    first_name = (
+        update.effective_user.first_name if update.effective_user and update.effective_user.first_name else "there"
+    )
+    help_text = get_help_text(first_name, specific_command)
 
-    if update.effective_chat.type == ChatType.PRIVATE:
+    if update.effective_chat and update.effective_chat.type == ChatType.PRIVATE:
         await message.reply_text(help_text, reply_markup=ReplyKeyboardRemove(), parse_mode="HTML")
     else:
         await message.reply_text(help_text, parse_mode="HTML")

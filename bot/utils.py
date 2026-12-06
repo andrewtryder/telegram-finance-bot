@@ -8,7 +8,9 @@ from cachetools import TTLCache
 from telegram import Update
 from telegram.ext import ContextTypes
 
+from bot import config
 from bot.config import ALLOWED_CHAT_IDS
+from finance_core.security import AccessConfigError, validate_http_url
 
 logger = logging.getLogger(__name__)
 
@@ -29,30 +31,38 @@ def command_guard(func):
 
         message = update.effective_message
         if message is None:
-            logger.warning(f"Ignoring {func.__name__} update without an effective message")
+            logger.warning("Ignoring %s update without an effective message", func.__name__)
+            return
+
+        try:
+            allowed_override = ALLOWED_CHAT_IDS if ALLOWED_CHAT_IDS is not config.ALLOWED_CHAT_IDS else None
+            policy = config.get_access_policy(allowed_override=allowed_override)
+        except AccessConfigError as exc:
+            logger.error("Access policy invalid during %s: %s", func.__name__, exc)
+            await message.reply_text("Access denied. Bot access configuration is invalid.")
             return
 
         if not update.effective_chat or not update.effective_user:
-            record_command(func.__name__)
-            return await func(update, context, *args, **kwargs)
+            logger.warning("Ignoring %s update without effective chat or user", func.__name__)
+            return
 
         chat_id = update.effective_chat.id
         user_id = update.effective_user.id
 
-        # 1. Enforce allowlist if set (unless 0 is in the allowlist, meaning anyone can talk to the bot)
-        if ALLOWED_CHAT_IDS and 0 not in ALLOWED_CHAT_IDS:
-            if chat_id not in ALLOWED_CHAT_IDS:
-                logger.warning(f"Unauthorized chat attempt: Chat ID {chat_id}")
-                await message.reply_text("Access denied. This bot is private.")
-                return
-        else:
-            # 2. Enforce rate limiting if no allowlist
+        # 1. Enforce access policy
+        if not policy.is_chat_authorized(chat_id):
+            logger.warning("Unauthorized chat attempt (chat_type=%s)", update.effective_chat.type)
+            await message.reply_text("Access denied. This bot is private.")
+            return
+
+        if policy.mode == "public":
+            # 2. Enforce rate limiting in public mode
             now = time.time()
             key = (chat_id, user_id)
             if key in USER_COOLDOWNS:
                 last_time = USER_COOLDOWNS[key]
                 if now - last_time < COOLDOWN_SECONDS:
-                    logger.warning(f"Rate limit hit for User {user_id} in Chat {chat_id}")
+                    logger.warning("Rate limit hit in chat_type=%s", update.effective_chat.type)
                     await message.reply_text("Too many requests. Please wait a moment.")
                     return
             USER_COOLDOWNS[key] = now
@@ -156,6 +166,4 @@ async def execute_provider_call(coro_func, *args, **kwargs):
 
 
 def validate_url(url: str | None) -> bool:
-    if not url:
-        return False
-    return url.startswith(("http://", "https://"))
+    return validate_http_url(url)

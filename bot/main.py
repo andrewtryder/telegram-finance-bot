@@ -27,6 +27,7 @@ from bot.commands import (
 from bot.config import (
     BOT_MODE,
     DROP_PENDING_UPDATES,
+    HONEYBADGER_API_KEY,
     TELEGRAM_BOT_TOKEN,
     init_honeybadger,
     is_network_timeout,
@@ -35,6 +36,7 @@ from bot.config import (
     validate_config,
 )
 from bot.metrics import record_error, snapshot
+from finance_core.security import redact_secrets
 
 # Optional: Only ignore text/commands in groups if you didn't enable Privacy Mode
 GROUP_PRIVACY_FILTER = filters.ChatType.GROUPS & ~filters.COMMAND & ~filters.Regex(r"^/")
@@ -51,23 +53,30 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
         )
         return
 
+    secrets = (TELEGRAM_BOT_TOKEN, HONEYBADGER_API_KEY)
+
     # Transient network timeouts are normal during long-polling / network requests.
     if is_network_timeout(context.error):
-        logger.warning(f"Telegram network timeout encountered: {context.error}")
+        logger.warning(
+            "Telegram network timeout encountered: %s",
+            redact_secrets(str(context.error), secrets),
+        )
         return
 
     record_error()
-    logger.exception("Exception occurred while handling an update:", exc_info=context.error)
+    logger.error(
+        "Exception occurred while handling an update: %s",
+        redact_secrets(str(context.error), secrets) if context.error else "unknown",
+    )
 
     hb_context = {}
     if isinstance(update, Update):
         if update.effective_chat:
-            hb_context["chat_id"] = update.effective_chat.id
-            hb_context["chat_type"] = update.effective_chat.type
-        if update.effective_user:
-            hb_context["user_id"] = update.effective_user.id
+            hb_context["chat_type"] = str(update.effective_chat.type)
         if update.effective_message and update.effective_message.text:
-            hb_context["message_text"] = update.effective_message.text[:200]
+            raw_text = update.effective_message.text.strip()
+            if raw_text.startswith("/"):
+                hb_context["command"] = raw_text.split()[0].split("@")[0][:32]
 
     notify_honeybadger(context.error, **hb_context)
 
@@ -75,7 +84,7 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
         try:
             await update.effective_message.reply_text("An unexpected error occurred. Please try again later.")
         except Exception as e:
-            logger.error(f"Failed to send error message to user: {e}")
+            logger.error("Failed to send error message to user: %s", redact_secrets(str(e), secrets))
 
 
 async def post_init(application) -> None:

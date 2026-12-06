@@ -70,8 +70,9 @@ Cloudflare Workers configure secrets via the Wrangler CLI and non-secret variabl
 | `BOT_MODE` | Variable | `wrangler.jsonc` | Must be `webhook` (default). |
 | `TELEGRAM_BOT_TOKEN` | Secret | `wrangler secret put` | Your Telegram Bot API token from [@BotFather](https://t.me/BotFather). |
 | `TELEGRAM_WEBHOOK_SECRET` | Secret | `wrangler secret put` | 1–256 characters (`[A-Za-z0-9_-]`) sent in the `X-Telegram-Bot-Api-Secret-Token` header. |
-| `ALLOWED_CHAT_IDS` | Secret / Var | Optional | Comma-separated Telegram chat IDs allowed to access the bot (e.g. `123456789`). |
-| `ADMIN_USER_IDS` | Secret / Var | Optional | Comma-separated Telegram user IDs allowed to view `/admin stats`. |
+| `ACCESS_MODE` | Secret / Var | Recommended | `public` or `private`. `private` requires a non-empty integer `ALLOWED_CHAT_IDS` list (fails closed if missing or malformed). |
+| `ALLOWED_CHAT_IDS` | Secret / Var | Required in `private` | Comma-separated integer Telegram chat IDs allowed to access the bot (e.g. `123456789`). Legacy sentinel `0` is deprecated; use `ACCESS_MODE=public`. |
+| `ADMIN_USER_IDS` | Secret / Var | Optional | Comma-separated integer Telegram user IDs allowed to view `/admin stats` (private chats only). |
 
 ### Step-by-Step Setup
 
@@ -210,7 +211,8 @@ PORT=8080
    - `TELEGRAM_BOT_TOKEN`: Your bot token from @BotFather.
    - `TELEGRAM_WEBHOOK_SECRET`: Secure random string (`[A-Za-z0-9_-]{1,256}`).
    - `DROP_PENDING_UPDATES`: `false`
-   - *(Optional)* `ALLOWED_CHAT_IDS` and `ADMIN_USER_IDS`.
+   - *(Recommended)* `ACCESS_MODE`: `public` or `private`
+   - *(Required if `ACCESS_MODE=private`)* `ALLOWED_CHAT_IDS`, and *(Optional)* `ADMIN_USER_IDS`.
 
 3. **Verify the Docker Entrypoint:**
    The `Dockerfile` contains:

@@ -70,19 +70,37 @@ jobs:
       # Account/workspace tokens use RAILWAY_API_TOKEN (not RAILWAY_TOKEN).
       # Project tokens alone auto-scope; API tokens need an explicit link.
       - name: Link Railway project
-        run: railway link --project "${{ secrets.RAILWAY_PROJECT_ID }}" --environment "${{ secrets.RAILWAY_ENVIRONMENT_ID }}" --service "${{ secrets.RAILWAY_SERVICE_NAME }}"
+        run: railway link --project "$RAILWAY_PROJECT_ID" --environment "$RAILWAY_ENVIRONMENT_ID" --service "$RAILWAY_SERVICE_NAME"
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+          RAILWAY_PROJECT_ID: ${{ secrets.RAILWAY_PROJECT_ID }}
+          RAILWAY_ENVIRONMENT_ID: ${{ secrets.RAILWAY_ENVIRONMENT_ID }}
+          RAILWAY_SERVICE_NAME: ${{ secrets.RAILWAY_SERVICE_NAME }}
 
       - name: Sync GitHub Secrets to Railway
-        run: railway variables set TELEGRAM_BOT_TOKEN="${{ secrets.TELEGRAM_BOT_TOKEN }}" ALLOWED_CHAT_IDS="${{ secrets.ALLOWED_CHAT_IDS }}" HONEYBADGER_API_KEY="${{ secrets.HONEYBADGER_API_KEY }}" HONEYBADGER_ENVIRONMENT=production --service "${{ secrets.RAILWAY_SERVICE_NAME }}"
+        run: |
+          railway variables set \
+            BOT_MODE=webhook \
+            TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" \
+            TELEGRAM_WEBHOOK_SECRET="$TELEGRAM_WEBHOOK_SECRET" \
+            DROP_PENDING_UPDATES=false \
+            ALLOWED_CHAT_IDS="$ALLOWED_CHAT_IDS" \
+            HONEYBADGER_API_KEY="$HONEYBADGER_API_KEY" \
+            HONEYBADGER_ENVIRONMENT=production \
+            --service "$RAILWAY_SERVICE_NAME"
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+          RAILWAY_SERVICE_NAME: ${{ secrets.RAILWAY_SERVICE_NAME }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
+          HONEYBADGER_API_KEY: ${{ secrets.HONEYBADGER_API_KEY }}
 
       - name: Deploy via Railway CLI
-        run: railway up --detach --service "${{ secrets.RAILWAY_SERVICE_NAME }}"
+        run: railway up --detach --service "$RAILWAY_SERVICE_NAME"
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+          RAILWAY_SERVICE_NAME: ${{ secrets.RAILWAY_SERVICE_NAME }}
 
   deploy-cloudflare:
     needs: test-and-lint

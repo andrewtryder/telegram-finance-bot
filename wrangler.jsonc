@@ -1,8 +1,12 @@
 {
   "name": "telegram-finance-bot-webhook",
-  "main": "cloudflare/worker.py",
+  "main": "build/cloudflare/worker.py",
   "compatibility_date": "2026-10-20",
   "compatibility_flags": ["python_workers", "disable_python_external_sdk"],
+  "build": {
+    "command": "python3 cloudflare/build_bundle.py",
+    "watch_dir": ["cloudflare", "finance_core"]
+  },
   "observability": { "enabled": true },
   "vars": {
     "BOT_MODE": "webhook"

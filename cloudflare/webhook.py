@@ -19,6 +19,16 @@ try:
 except ImportError:
     from cloudflare.chart import render_chart
 
+from finance_core.security import (
+    AccessConfigError,
+    AccessPolicy,
+    redact_secrets,
+    redact_url,
+    truncate_telegram_caption,
+    truncate_telegram_text,
+    validate_http_url,
+)
+
 try:
     from workers import Response  # type: ignore
     from workers import fetch as cf_fetch
@@ -242,10 +252,15 @@ def parse_ids(value: Any) -> set[str]:
 
 def sanitize_url(url: str) -> str:
     """Strip sensitive bot tokens from Telegram API URLs."""
-    return re.sub(r"/bot[^/]+/", "/bot<redacted>/", url)
+    return redact_url(url)
 
 
-async def timed_fetch(url: str, options: Optional[dict] = None, timeout: float = 10.0) -> Any:
+async def timed_fetch(
+    url: str,
+    options: Optional[dict] = None,
+    timeout: float = 10.0,
+    secrets: tuple[str | None, ...] = (),
+) -> Any:
     fetcher = cf_fetch
     if fetcher is None:
         raise RuntimeError("No HTTP fetcher available in this runtime")
@@ -257,14 +272,20 @@ async def timed_fetch(url: str, options: Optional[dict] = None, timeout: float =
             req = fetcher(url, opts)
         return await asyncio.wait_for(req, timeout=timeout)
     except asyncio.TimeoutError:
-        safe_url = sanitize_url(url)
+        safe_url = redact_secrets(url, secrets)
         raise RuntimeError(f"HTTP fetch timed out after {timeout}s: {safe_url}") from None
+    except Exception as exc:
+        safe_err = redact_secrets(str(exc), secrets)
+        raise RuntimeError(f"HTTP fetch failed: {safe_err}") from None
 
 
 async def telegram(env: Any, method: str, body: Optional[dict] = None) -> Any:
     token = _get_env_val(env, "TELEGRAM_BOT_TOKEN")
     url = f"https://api.telegram.org/bot{token}/{method}"
-    payload = json.dumps(body or {})
+    req_body = dict(body or {})
+    if method == "sendMessage" and isinstance(req_body.get("text"), str):
+        req_body["text"] = truncate_telegram_text(req_body["text"])
+    payload = json.dumps(req_body)
     response = await timed_fetch(
         url,
         {
@@ -272,24 +293,27 @@ async def telegram(env: Any, method: str, body: Optional[dict] = None) -> Any:
             "headers": {"content-type": "application/json"},
             "body": payload,
         },
+        secrets=(token,),
     )
     text = await response.text()
     data = json.loads(text)
     if getattr(response, "status", 200) >= 400 or not data.get("ok"):
-        raise RuntimeError(f"Telegram {method} failed: {data}")
+        safe_data = redact_secrets(str(data), (token,))
+        raise RuntimeError(f"Telegram {method} failed: {safe_data}")
     return data.get("result")
 
 
 async def send_photo(env: Any, chat_id: int, photo: bytes, caption: str) -> None:
     token = _get_env_val(env, "TELEGRAM_BOT_TOKEN")
     url = f"https://api.telegram.org/bot{token}/sendPhoto"
+    safe_caption = truncate_telegram_caption(caption)
     boundary = "----CloudflarePythonWorkerBoundary7MA4YWxk"
     body = (
         (
             f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}\r\n'
             f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="caption"\r\n\r\n{caption}\r\n'
+            f'Content-Disposition: form-data; name="caption"\r\n\r\n{safe_caption}\r\n'
             f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="photo"; filename="chart.png"\r\n'
             f"Content-Type: image/png\r\n\r\n"
@@ -305,11 +329,13 @@ async def send_photo(env: Any, chat_id: int, photo: bytes, caption: str) -> None
             "headers": {"content-type": f"multipart/form-data; boundary={boundary}"},
             "body": body,
         },
+        secrets=(token,),
     )
     text = await response.text()
     data = json.loads(text)
     if getattr(response, "status", 200) >= 400 or not data.get("ok"):
-        raise RuntimeError(f"Telegram sendPhoto failed: {data}")
+        safe_data = redact_secrets(str(data), (token,))
+        raise RuntimeError(f"Telegram sendPhoto failed: {safe_data}")
 
 
 async def data_request(path: str, params: dict, ttl: int = 45) -> dict:
@@ -780,12 +806,19 @@ async def reply_for(command: str, args: list[str], message: dict, env: Any) -> A
         )
 
     if command == "admin":
+        raw_uid = (message.get("from") or {}).get("id")
+        user_id = raw_uid if isinstance(raw_uid, int) and not isinstance(raw_uid, bool) else None
+        chat_type = (message.get("chat") or {}).get("type")
+        policy = AccessPolicy.from_values(
+            _get_env_val(env, "ACCESS_MODE"),
+            _get_env_val(env, "ALLOWED_CHAT_IDS"),
+            _get_env_val(env, "ADMIN_USER_IDS"),
+        )
+        allowed_admin, denial_reason = policy.can_view_admin_stats(user_id, str(chat_type or ""))
+        if not allowed_admin:
+            return denial_reason or "Access denied."
         if not args or args[0].lower() != "stats":
             return "Usage: <code>/admin stats</code>"
-        user_id = str(message.get("from", {}).get("id") or "")
-        admins = parse_ids(_get_env_val(env, "ADMIN_USER_IDS"))
-        if not admins or user_id not in admins:
-            return "Unauthorized."
         counts = [f"  /{k}: {v}" for k, v in sorted(metrics["commands"].items())]
         lines = [
             "📊 <b>Admin Stats</b>",
@@ -871,8 +904,7 @@ async def reply_for(command: str, args: list[str], message: dict, env: Any) -> A
         for idx, item in enumerate(news, start=1):
             title = html.escape(str(item.get("title") or "No Title"))
             link = str(item.get("link") or "")
-            parsed = urllib.parse.urlparse(link)
-            if parsed.scheme in ("http", "https"):
+            if validate_http_url(link):
                 lines.append(f'<b>{idx}.</b> <a href="{html.escape(link)}">{title}</a>')
             else:
                 lines.append(f"<b>{idx}.</b> {title}")
@@ -912,11 +944,11 @@ async def reply_for(command: str, args: list[str], message: dict, env: Any) -> A
             f"📦 Cap {cap} · P/E {pe_str} · Div {div_str} · 52W {low}–{high}",
         ]
         if website:
-            parsed = urllib.parse.urlparse(str(website))
-            if parsed.scheme in ("http", "https"):
-                lines.append(f'<b>Website:</b> <a href="{html.escape(str(website))}">{html.escape(str(website))}</a>')
+            website_str = str(website)
+            if validate_http_url(website_str):
+                lines.append(f'<b>Website:</b> <a href="{html.escape(website_str)}">{html.escape(website_str)}</a>')
             else:
-                lines.append(f"<b>Website:</b> {html.escape(str(website))}")
+                lines.append(f"<b>Website:</b> {html.escape(website_str)}")
         shortened = re.sub(r"\s+\S*$", "", summary_txt[:400]) + "..." if len(summary_txt) > 400 else summary_txt
         lines.extend(["", "📝 <b>Summary</b>", f"<i>{html.escape(shortened)}</i>"])
         return "\n".join(lines)
@@ -984,7 +1016,7 @@ def same_secret(actual: str, expected: str) -> bool:
     return hmac.compare_digest(actual.encode("utf-8"), expected.encode("utf-8"))
 
 
-def validate_webhook_config(env: Any) -> None:
+def validate_webhook_config(env: Any) -> AccessPolicy:
     mode = _get_env_val(env, "BOT_MODE", "webhook")
     if mode != "webhook":
         raise ValueError("BOT_MODE must be webhook")
@@ -992,6 +1024,11 @@ def validate_webhook_config(env: Any) -> None:
     secret = _get_env_val(env, "TELEGRAM_WEBHOOK_SECRET")
     if not token or not re.match(r"^[A-Za-z0-9_-]{1,256}$", secret):
         raise ValueError("Telegram token and valid webhook secret are required")
+    return AccessPolicy.from_values(
+        _get_env_val(env, "ACCESS_MODE"),
+        _get_env_val(env, "ALLOWED_CHAT_IDS"),
+        _get_env_val(env, "ADMIN_USER_IDS"),
+    )
 
 
 async def handle_request(request: Any, env: Any) -> Response:
@@ -1006,9 +1043,9 @@ async def handle_request(request: Any, env: Any) -> Response:
         return Response("Not found", status=404)
 
     try:
-        validate_webhook_config(env)
-    except Exception as e:
-        print(f"[ERROR] validate_webhook_config failed: {e}")
+        policy = validate_webhook_config(env)
+    except (ValueError, AccessConfigError) as e:
+        print(f"[ERROR] validate_webhook_config failed: {type(e).__name__}")
         return Response("Service unavailable", status=503)
 
     req_headers = getattr(request, "headers", {})
@@ -1016,16 +1053,24 @@ async def handle_request(request: Any, env: Any) -> Response:
         supplied = req_headers.get("X-Telegram-Bot-Api-Secret-Token", "") or req_headers.get(
             "x-telegram-bot-api-secret-token", ""
         )
-        content_len = int(req_headers.get("content-length", 0) or 0)
+        raw_content_len = req_headers.get("content-length")
     else:
         supplied = ""
-        content_len = 0
+        raw_content_len = None
 
     expected = _get_env_val(env, "TELEGRAM_WEBHOOK_SECRET")
     if not same_secret(supplied, expected):
         return Response("Forbidden", status=403)
-    if content_len > 1048576:
-        return Response("Too large", status=413)
+
+    if raw_content_len is not None and str(raw_content_len).strip() != "":
+        try:
+            content_len = int(str(raw_content_len).strip())
+        except ValueError:
+            return Response("Bad request", status=400)
+        if content_len < 0:
+            return Response("Bad request", status=400)
+        if content_len > 1048576:
+            return Response("Too large", status=413)
 
     try:
         if hasattr(request, "text"):
@@ -1046,7 +1091,13 @@ async def handle_request(request: Any, env: Any) -> Response:
         return Response("Bad request", status=400)
 
     message = update.get("message") or update.get("edited_message")
-    if not message or not isinstance(message.get("text"), str) or not (message.get("chat") or {}).get("id"):
+    if not isinstance(message, dict) or not isinstance(message.get("text"), str):
+        return Response.json({"ok": True})
+    chat_obj = message.get("chat")
+    if not isinstance(chat_obj, dict):
+        return Response.json({"ok": True})
+    chat_id = chat_obj.get("id")
+    if not isinstance(chat_id, int) or isinstance(chat_id, bool):
         return Response.json({"ok": True})
 
     # In-memory deduplication (LRU up to 1000 items)
@@ -1058,24 +1109,23 @@ async def handle_request(request: Any, env: Any) -> Response:
     if not match:
         return Response.json({"ok": True})
 
-    print(f"[INFO] Processing update {update_id}: chat_id={(message.get('chat') or {}).get('id')}, text={text_msg!r}")
+    command = match.group(1).lower()
+    chat_type = str(chat_obj.get("type") or "unknown")
+    print(f"[INFO] Processing update {update_id}: command=/{command}, chat_type={chat_type}")
 
+    token = _get_env_val(env, "TELEGRAM_BOT_TOKEN")
     try:
-        bot_mention = match.group(2)
-        if bot_mention:
-            me = await telegram(env, "getMe")
-            my_username = str(me.get("username") or "").lower()
-            if bot_mention.lower() != my_username:
-                return Response.json({"ok": True})
-
-        allowed = parse_ids(_get_env_val(env, "ALLOWED_CHAT_IDS"))
-        chat_id = message["chat"]["id"]
-        command = match.group(1).lower()
-
-        if allowed and "0" not in allowed and str(chat_id) not in allowed:
-            print(f"[WARN] Access denied for chat_id={chat_id}. Allowed: {allowed}")
+        if not policy.is_chat_authorized(chat_id):
+            print(f"[WARN] Unauthorized chat attempt (chat_type={chat_type})")
             reply_text = "Access denied. This bot is private."
         else:
+            bot_mention = match.group(2)
+            if bot_mention:
+                me = await telegram(env, "getMe")
+                my_username = str(me.get("username") or "").lower()
+                if bot_mention.lower() != my_username:
+                    return Response.json({"ok": True})
+
             args_str = text_msg[match.end() :].strip()
             args = [a for a in args_str.split() if a]
             if command in KNOWN_COMMANDS:
@@ -1083,10 +1133,7 @@ async def handle_request(request: Any, env: Any) -> Response:
             try:
                 reply_text = await reply_for(command, args, message, env)
             except Exception as e:
-                print(f"[ERROR] reply_for({command}, {args}) raised: {e}")
-                import traceback
-
-                traceback.print_exc()
+                print(f"[ERROR] reply_for({command}) raised: {redact_secrets(str(e), (token,))}")
                 metrics["provider_errors"] += 1
                 reply_text = "Market data is unavailable right now. Please try again later."
 
@@ -1094,7 +1141,7 @@ async def handle_request(request: Any, env: Any) -> Response:
             try:
                 await send_photo(env, chat_id, reply_text["image"], reply_text["caption"])
             except Exception as pe:
-                print(f"[WARN] Failed to send photo ({pe}). Retrying caption as message...")
+                print(f"[WARN] Failed to send photo ({redact_secrets(str(pe), (token,))}). Retrying caption...")
                 await telegram(
                     env,
                     "sendMessage",
@@ -1104,7 +1151,10 @@ async def handle_request(request: Any, env: Any) -> Response:
             try:
                 await telegram(env, "sendMessage", {"chat_id": chat_id, "text": reply_text, "parse_mode": "HTML"})
             except Exception as send_err:
-                print(f"[WARN] Failed to send HTML message ({send_err}). Retrying plain text...")
+                print(
+                    f"[WARN] Failed to send HTML message ({redact_secrets(str(send_err), (token,))}). "
+                    "Retrying plain text..."
+                )
                 clean_text = re.sub(r"<[^>]+>", "", reply_text)
                 await telegram(env, "sendMessage", {"chat_id": chat_id, "text": clean_text})
 
@@ -1115,10 +1165,7 @@ async def handle_request(request: Any, env: Any) -> Response:
 
         return Response.json({"ok": True})
     except Exception as e:
-        print(f"[ERROR] Exception processing update {update_id}: {e}")
-        import traceback
-
-        traceback.print_exc()
+        print(f"[ERROR] Exception processing update {update_id}: {redact_secrets(str(e), (token,))}")
         metrics["errors"] += 1
         # Acknowledge update to Telegram so a failing/unparseable message does not cause an infinite retry loop
-        return Response.json({"ok": True, "error": str(e)})
+        return Response.json({"ok": True, "error": "internal_error"})
