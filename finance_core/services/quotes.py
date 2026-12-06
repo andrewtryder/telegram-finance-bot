@@ -4,17 +4,34 @@ from __future__ import annotations
 
 import asyncio
 import html
+from dataclasses import replace
 
 from finance_core.domain.models import Quote
 from finance_core.domain.symbols import FUTURES_MAPPING, INDEX_MAPPING
 from finance_core.exceptions import SymbolNotFound
+from finance_core.infrastructure.cache import AsyncTTLCache
 from finance_core.presentation.templates import render_compare, render_indices, render_quote
 from finance_core.providers.base import QuoteProvider
 
 
+def _mark_stale_quote(quote: Quote, exc: BaseException) -> Quote:
+    return replace(quote, stale_on_error=True, stale_reason=type(exc).__name__)
+
+
 class QuoteService:
-    def __init__(self, provider: QuoteProvider) -> None:
+    def __init__(self, provider: QuoteProvider, *, cache: AsyncTTLCache | None = None, quote_ttl: float = 45.0) -> None:
         self._provider = provider
+        self._cache = cache or AsyncTTLCache(maxsize=200, default_ttl=quote_ttl)
+        self._quote_ttl = quote_ttl
+
+    async def _get_quote_cached(self, symbol: str, *, display_symbol: str, is_crypto: bool) -> Quote:
+        key = f"quote:{symbol.upper()}:{display_symbol.upper()}:{int(is_crypto)}"
+        return await self._cache.get_or_load(
+            key,
+            lambda: self._provider.get_quote(symbol, display_symbol=display_symbol, is_crypto=is_crypto),
+            ttl=self._quote_ttl,
+            stale_transform=_mark_stale_quote,
+        )
 
     async def get_quote_text(
         self,
@@ -25,7 +42,7 @@ class QuoteService:
     ) -> str:
         disp = (display_symbol or symbol).upper()
         try:
-            quote = await self._provider.get_quote(symbol, display_symbol=disp, is_crypto=is_crypto)
+            quote = await self._get_quote_cached(symbol, display_symbol=disp, is_crypto=is_crypto)
         except SymbolNotFound:
             return f"Could not find data for <b>{html.escape(disp)}</b>."
         return render_quote(quote)
@@ -33,7 +50,7 @@ class QuoteService:
     async def get_indices_text(self) -> str:
         async def _safe_quote(sym: str) -> Quote | None:
             try:
-                return await self._provider.get_quote(sym, display_symbol=sym, is_crypto=False)
+                return await self._get_quote_cached(sym, display_symbol=sym, is_crypto=False)
             except Exception:
                 return None
 
@@ -47,7 +64,7 @@ class QuoteService:
     async def get_compare_text(self, resolved: list[tuple[str, str, bool]]) -> str:
         async def _safe_quote(yf_sym: str, disp: str, is_crypto: bool) -> Quote | None:
             try:
-                return await self._provider.get_quote(yf_sym, display_symbol=disp, is_crypto=is_crypto)
+                return await self._get_quote_cached(yf_sym, display_symbol=disp, is_crypto=is_crypto)
             except Exception:
                 return None
 

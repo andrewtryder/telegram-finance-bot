@@ -109,6 +109,6 @@ async def test_dispatcher_enforces_access_rate_limit_and_provider_errors():
         raise ProviderUnavailable("down")
 
     provider.get_quote = boom  # type: ignore[method-assign]
-    err_resp = await dispatcher.dispatch(CommandRequest(command="stock", args=("AAPL",), chat_id=100, user_id=1))
+    err_resp = await dispatcher.dispatch(CommandRequest(command="stock", args=("MSFT",), chat_id=100, user_id=1))
     assert "unavailable" in (err_resp.text or "").lower()
     assert metrics.snapshot()["provider_errors"]["yahoo"] == 1

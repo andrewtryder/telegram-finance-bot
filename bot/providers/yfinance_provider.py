@@ -33,6 +33,7 @@ from finance_core.exceptions import (
     ProviderUnavailable,
     SymbolNotFound,
 )
+from finance_core.infrastructure import retry_transient
 from finance_core.security import validate_http_url
 
 
@@ -98,20 +99,46 @@ class YFinanceProvider:
         self,
         *,
         timeout: float = 10.0,
+        total_deadline: float = 15.0,
+        max_attempts: int = 2,
+        initial_backoff: float = 0.5,
+        max_concurrency: int = 8,
         ticker_factory: Callable[[str], Any] = yf.Ticker,
         search_factory: Callable[..., Any] = yf.Search,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.timeout = timeout
+        self.total_deadline = total_deadline
+        self.max_attempts = max_attempts
+        self.initial_backoff = initial_backoff
+        self._semaphore = asyncio.Semaphore(max_concurrency)
+        self._in_flight_threads = 0
         self._ticker_factory = ticker_factory
         self._search_factory = search_factory
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
-    async def _run_blocking(self, fn: Callable[[], Any]) -> Any:
+    async def _run_once(self, fn: Callable[[], Any], remaining_budget: float) -> Any:
+        await self._semaphore.acquire()
+        self._in_flight_threads += 1
+        task = asyncio.create_task(asyncio.to_thread(fn))
+
+        def _release_on_finish(_done: asyncio.Future[Any]) -> None:
+            self._in_flight_threads -= 1
+            self._semaphore.release()
+
+        task.add_done_callback(_release_on_finish)
         try:
-            return await asyncio.wait_for(asyncio.to_thread(fn), timeout=self.timeout)
+            return await asyncio.wait_for(asyncio.shield(task), timeout=min(self.timeout, remaining_budget))
         except TimeoutError as exc:
             raise ProviderUnavailable("yfinance request timed out") from exc
+
+    async def _run_blocking(self, fn: Callable[[], Any]) -> Any:
+        return await retry_transient(
+            lambda budget: self._run_once(fn, budget),
+            max_attempts=self.max_attempts,
+            initial_backoff=self.initial_backoff,
+            total_deadline=self.total_deadline,
+        )
 
     def _fetch_raw_info(self, symbol: str) -> dict[str, Any]:
         ticker = self._ticker_factory(symbol)

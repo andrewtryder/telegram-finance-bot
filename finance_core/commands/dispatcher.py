@@ -21,6 +21,7 @@ from finance_core.exceptions import (
     ProviderRateLimited,
     ProviderUnavailable,
 )
+from finance_core.infrastructure.cache import AsyncTTLCache
 from finance_core.infrastructure.metrics import MetricsRegistry
 from finance_core.presentation.templates import render_retired_notice
 from finance_core.providers.base import MarketDataProvider
@@ -45,6 +46,7 @@ class CommandDispatcher:
         runtime_label: str = "Python",
         provider_name: str = "yahoo",
         enforce_guards: bool = True,
+        cache: AsyncTTLCache | None = None,
     ) -> None:
         self.provider = provider
         self.access_policy = access_policy
@@ -53,8 +55,9 @@ class CommandDispatcher:
         self.runtime_label = runtime_label
         self.provider_name = provider_name
         self.enforce_guards = enforce_guards
-        self.quotes = QuoteService(provider)
-        self.research = ResearchService(provider)
+        shared_cache = cache or AsyncTTLCache(maxsize=200, default_ttl=45.0, metrics=metrics)
+        self.quotes = QuoteService(provider, cache=shared_cache)
+        self.research = ResearchService(provider, cache=shared_cache)
         self.charts = ChartService(provider)
 
     async def dispatch(self, req: CommandRequest) -> CommandResponse:

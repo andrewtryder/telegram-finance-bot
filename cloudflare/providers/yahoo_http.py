@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import urllib.parse
@@ -35,6 +36,7 @@ from finance_core.exceptions import (
     ProviderUnavailable,
     SymbolNotFound,
 )
+from finance_core.infrastructure import retry_transient
 from finance_core.security import validate_http_url
 
 Fetcher = Callable[..., Awaitable[Any]]
@@ -73,11 +75,19 @@ class YahooHTTPProvider:
         *,
         fetcher: Fetcher | None = None,
         timeout: float = 10.0,
+        total_deadline: float = 15.0,
+        max_attempts: int = 2,
+        initial_backoff: float = 0.5,
+        max_concurrency: int = 6,
         monotonic_clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._fetcher = fetcher
         self.timeout = timeout
+        self.total_deadline = total_deadline
+        self.max_attempts = max_attempts
+        self.initial_backoff = initial_backoff
+        self._semaphore = asyncio.Semaphore(max_concurrency)
         self._monotonic = monotonic_clock
         self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
         self._crumb_cache: tuple[float, str, str] | None = None  # (expire_at, cookie, crumb)
@@ -87,23 +97,24 @@ class YahooHTTPProvider:
         self._crumb_cache = None
         self._company_cache.clear()
 
-    async def _fetch(self, url: str, options: dict[str, Any] | None = None) -> Any:
+    async def _fetch_once(self, url: str, options: dict[str, Any], remaining_budget: float) -> Any:
         fetcher = self._fetcher
         if fetcher is None:
             from cloudflare.webhook import timed_fetch
 
             fetcher = timed_fetch
-        try:
-            resp = await fetcher(url, options or {}, timeout=self.timeout)
-        except TimeoutError as exc:
-            raise ProviderUnavailable("Yahoo Finance request timed out") from exc
-        except ProviderUnavailable:
-            raise
-        except RuntimeError as exc:
-            msg = str(exc).lower()
-            if "timed out" in msg or "unavailable" in msg or "failed" in msg:
-                raise ProviderUnavailable(str(exc)) from exc
-            raise
+        async with self._semaphore:
+            try:
+                resp = await fetcher(url, options, timeout=min(self.timeout, remaining_budget))
+            except TimeoutError as exc:
+                raise ProviderUnavailable("Yahoo Finance request timed out") from exc
+            except ProviderUnavailable:
+                raise
+            except RuntimeError as exc:
+                msg = str(exc).lower()
+                if "timed out" in msg or "unavailable" in msg or "failed" in msg:
+                    raise ProviderUnavailable(str(exc)) from exc
+                raise
         status = getattr(resp, "status", 200)
         if status == 429:
             retry_after = None
@@ -118,6 +129,16 @@ class YahooHTTPProvider:
         if status >= 400:
             raise InvalidProviderResponse(f"Yahoo Finance HTTP {status}")
         return resp
+
+    async def _fetch(self, url: str, options: dict[str, Any] | None = None) -> Any:
+        opts = options or {}
+        return await retry_transient(
+            lambda budget: self._fetch_once(url, opts, budget),
+            max_attempts=self.max_attempts,
+            initial_backoff=self.initial_backoff,
+            total_deadline=self.total_deadline,
+            clock=self._monotonic,
+        )
 
     async def _get_json(self, path: str, params: dict[str, str]) -> dict[str, Any]:
         query = urllib.parse.urlencode(params)
