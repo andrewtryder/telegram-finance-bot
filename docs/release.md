@@ -4,13 +4,14 @@ This project uses [Release Please](https://github.com/googleapis/release-please)
 
 ## Version files
 
-The current baseline version is stored in three places so both humans and automation can find it:
+The current baseline version is stored in four places so both humans and tooling stay in sync:
 
 - `version.txt`
 - `pyproject.toml`
+- `uv.lock`
 - `bot/__init__.py`
 
-Do not edit these files manually for normal releases. Release Please updates them in its generated release PR.
+Do not edit these files manually for normal releases. Release Please updates them (and creates `telegram-finance-bot-vX.Y.Z` tags) in its generated release PR.
 
 ## Commit conventions
 
@@ -37,8 +38,4 @@ The existing Docker publish workflow still publishes `latest` and SHA tags for p
 
 ## Token note
 
-The release workflow can run with the default `GITHUB_TOKEN`. If you want workflows to be triggered by Release Please-created PRs and tags, add a repository secret named `RELEASE_PLEASE_TOKEN` containing a fine-grained personal access token with contents and pull request permissions. The workflow will use that token automatically when it exists, and falls back to `GITHUB_TOKEN` otherwise.
-
-## Bootstrap note
-
-`release-please-config.json` includes a `bootstrap-sha` that starts automated release history after the current public-release hardening work. Once the first Release Please-generated release PR has been merged, that bootstrap setting can be removed if desired.
+The release workflow uses `RELEASE_PLEASE_TOKEN` when present and falls back to the default `GITHUB_TOKEN`. Adding a repository secret named `RELEASE_PLEASE_TOKEN` containing a fine-grained personal access token (with contents and pull request permissions) allows Release Please-created PRs and tags to trigger CI workflows automatically.

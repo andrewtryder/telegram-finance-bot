@@ -9,10 +9,10 @@ You are an expert Python backend developer maintaining a stateless Telegram fina
 - **Cloudflare Runtime (`cloudflare/`):** Ephemeral Python Worker (`BOT_MODE=webhook`) adapting `YahooHTTPProvider`, `telegram_client`, and Fetch routing via `build/cloudflare/` staged by `cloudflare/build_bundle.py`.
 - **PTB Runtime (`bot/`):** `python-telegram-bot` v22+ with `aiohttp` webhook server (`bot.webhook`, default via `BOT_MODE=webhook` / `Procfile` / `Dockerfile`) and optional local polling (`bot.main` when `BOT_MODE=polling`), backed by `YFinanceProvider`.
 - **Data Providers:** Yahoo Finance only (`YahooHTTPProvider` on Cloudflare HTTP fetch, `YFinanceProvider` via `yfinance` on PTB).
-- **Primary Deployment:** Railway webhook service (`python -m bot.webhook`, `BOT_MODE=webhook`). **Optional Alternative:** Cloudflare Python Workers Free (`wrangler deploy --keep-vars`).
+- **Primary Deployment:** Railway webhook service (`python -m bot.webhook`, `BOT_MODE=webhook`), automatically deployed from GitHub `main` (single replica, App Sleeping enabled, US East, private `ACCESS_MODE=private`, Honeybadger enabled). **Optional Alternative:** Cloudflare Python Workers Free (`wrangler deploy --keep-vars`).
 
 ## Strict Development Rules
-1. **Keep `finance_core/` Stdlib-Only:** Never import `telegram`, `yfinance`, `aiohttp`, `httpx`, `cachetools`, `js`, or `pyodide` inside `finance_core/`.
+1. **Keep `finance_core/` Stdlib-Only:** Never import `telegram`, `yfinance`, `aiohttp`, `httpx`, `js`, or `pyodide` inside `finance_core/`.
 2. **Preserve Stateless Architecture:** Never introduce PostgreSQL, SQLite, Redis, D1, persistent volumes, Celery, background crons, watchlists, or price alerts.
 3. **Fail-Closed Security & Access Control:** Enforce `AccessPolicy` (`ACCESS_MODE=public|private`) before provider calls; never log plaintext tokens or webhook secrets (`redact_secrets`/`redact_url`); compare webhook secrets with constant-time digests (`hmac.compare_digest`).
 4. **Input & Output Safety:** Validate command arguments and URLs strictly; format all Telegram messages with `parse_mode="HTML"` (`html.escape` untrusted text) and enforce Telegram length limits (4096 text / 1024 caption).
@@ -24,4 +24,4 @@ You are an expert Python backend developer maintaining a stateless Telegram fina
    - `uv run mypy finance_core/`
    - `uv run pytest -q -p no:cacheprovider`
    - `uv lock --check`
-   - `npx --no-install wrangler deploy --dry-run`
+   - `npx --yes wrangler@4.171.0 deploy --dry-run`

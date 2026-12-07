@@ -40,7 +40,7 @@ The bot is entirely stateless and requires **no database, no persistent volumes,
 
 | Target | Transport | Database | Role | Notes |
 |---|:---:|:---:|:---:|---|
-| **Railway (Standard or Serverless)** | Webhook | None | **Primary Production** | Runs `python -m bot.webhook` (`BOT_MODE=webhook`). Optional App-Sleeping reduces idle compute usage. |
+| **Railway (Standard or Serverless)** | Webhook | None | **Primary Production** | Automatic GitHub `main` deploys (`python -m bot.webhook`, `BOT_MODE=webhook`). Free-tier profile: single replica, US East, App Sleeping enabled. |
 | **Cloudflare Workers** | Webhook | None | Optional Alternative | Zero cost on Workers Free tier. Ephemeral Python serverless handler (`cloudflare/worker.py`). |
 | **Railway** | Polling | None | Supported (Not Recommended) | Requires an always-on persistent process (`BOT_MODE=polling`, 1 replica, higher cost). |
 | **Local / Docker** | Webhook | None | Supported (Dev) | For local webhook testing via an HTTPS tunnel (e.g. ngrok or Cloudflare Tunnel). |
@@ -78,7 +78,7 @@ Set these in Railway **Service → Variables**:
 - `TELEGRAM_BOT_TOKEN=<your-bot-token>`
 - `TELEGRAM_WEBHOOK_SECRET=<your-webhook-secret>` (`[A-Za-z0-9_-]{1,256}`)
 - `DROP_PENDING_UPDATES=false`
-- `ACCESS_MODE=public` (or `ACCESS_MODE=private` with non-empty integer `ALLOWED_CHAT_IDS`)
+- `ACCESS_MODE=private` with non-empty integer `ALLOWED_CHAT_IDS=123456789,-100987654321` *(recommended for private production deployments)* — or `ACCESS_MODE=public` *(open access, rate-limited)*
 - Optional: `ADMIN_USER_IDS`, `HONEYBADGER_API_KEY`, `HONEYBADGER_ENVIRONMENT=production`, `LOG_LEVEL=INFO`, `LOG_FORMAT=json`
 
 > [!NOTE]
@@ -86,7 +86,8 @@ Set these in Railway **Service → Variables**:
 
 ### 2. Deploy & Verify
 
-1. Push to `main` (or run GitHub Actions **Workflow Dispatch → `railway`**). Code-only updates to an existing Railway webhook service **do not** require deleting or re-registering your Telegram webhook as long as your domain and `TELEGRAM_WEBHOOK_SECRET` stay unchanged.
+1. **Automatic GitHub Deployment (Primary):** Railway is connected to the GitHub `main` branch and automatically builds and deploys the `Dockerfile` on pushes/merges to `main`. Code-only updates to an existing Railway webhook service **do not** require deleting or re-registering your Telegram webhook as long as your domain and `TELEGRAM_WEBHOOK_SECRET` stay unchanged.
+   - *(Emergency Fallback Only):* GitHub Actions **Workflow Dispatch → `railway`** triggers a CLI deploy (`railway up`) without overwriting live Railway environment variables or webhook settings.
 2. Verify health and readiness:
    ```bash
    curl -sS https://<your-railway-domain>.up.railway.app/health
@@ -105,9 +106,9 @@ Set these in Railway **Service → Variables**:
    uv run python -m bot.manage_webhook info
    ```
 
-### 3. Optional Railway Serverless / App-Sleeping
+### 3. Railway App-Sleeping & Free-Plan Hosting Profile
 
-In Railway Service Settings, you may optionally enable **App Sleeping / Serverless**:
+The production Railway deployment uses **1 replica** (US East) with **App Sleeping / Serverless** enabled to stay within Railway's Free plan allowance ($0/month):
 
 - **How it works:** When no requests arrive for ~5–10 minutes, Railway puts the container to sleep to reduce billable CPU/memory time.
 - **Zero background traffic:** The bot has no background pollers, metrics-push loops, or alert crons while idle, allowing the container to sleep uninterrupted.
@@ -221,8 +222,8 @@ npx --yes wrangler@4 deploy --dry-run
 
 ## CI/CD & Security Analysis
 
-- **Automated Validation:** Every push and pull request runs `ruff check`, `ruff format --check`, `mypy finance_core/`, `pytest` (with `>= 80%` branch+line coverage enforcement), `wrangler deploy --dry-run`, and a Docker build + import smoke test.
-- **Manual Deployments:** Deployments to Railway or Cloudflare are strictly manual via **Workflow Dispatch** (`none`, `railway`, or `cloudflare`), or via Railway's native GitHub integration on `main`. No credentials are committed or required for tests.
+- **Automated Validation:** Every push and pull request runs `uv lock --check`, `ruff check`, `ruff format --check`, `mypy finance_core/`, `pytest` (with `>= 80%` branch+line coverage enforcement), `wrangler deploy --dry-run`, and a Docker build + import smoke test. Requiring `test-and-lint` via GitHub branch protection on `main` is recommended so failing changes cannot trigger automatic Railway production deploys.
+- **Deployment Workflows:** Railway automatically deploys pushes/merges on `main` via its GitHub integration. Manual **Workflow Dispatch** (`none`, `railway`, or `cloudflare`) is preserved strictly for emergency CLI recovery (without overwriting Railway service variables) or optional Cloudflare Worker deploys. No credentials are committed or required for tests.
 - **CodeQL Analysis:** GitHub CodeQL scans Python and GitHub Actions workflows with zero JavaScript overhead.
 
 ---

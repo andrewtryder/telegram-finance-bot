@@ -65,13 +65,21 @@ Railway runs the stateless bot as a containerized Python service using the repos
 
 Configure these environment variables in Railway **Service → Variables**:
 
+**Private production example (recommended):**
+
 ```env
 BOT_MODE=webhook
 TELEGRAM_BOT_TOKEN=<your-bot-token>
 TELEGRAM_WEBHOOK_SECRET=<your-webhook-secret>
 DROP_PENDING_UPDATES=false
-ACCESS_MODE=public
+ACCESS_MODE=private
+ALLOWED_CHAT_IDS=123456789,-100987654321
+ADMIN_USER_IDS=123456789
+HONEYBADGER_API_KEY=<optional-honeybadger-key>
+HONEYBADGER_ENVIRONMENT=production
 ```
+
+**Public example:** Set `ACCESS_MODE=public` and omit `ALLOWED_CHAT_IDS` (rate-limited for all chats).
 
 Optional variables (with defaults):
 - `PORT`: Injected automatically by Railway (defaults to `8080`; container binds `0.0.0.0:$PORT`).
@@ -83,10 +91,12 @@ Optional variables (with defaults):
 
 ### Step-by-Step Setup
 
-1. **Create or Connect Service in Railway:**
-   - In the [Railway Dashboard](https://railway.app), open your project.
-   - Click **+ New** $\rightarrow$ **GitHub Repo** $\rightarrow$ Select `telegram-finance-bot`.
+1. **Connect GitHub Repository in Railway (Automatic Deployments):**
+   - In the [Railway Dashboard](https://railway.app), open your project (e.g., US East region, single replica).
+   - Click **+ New** $\rightarrow$ **GitHub Repo** $\rightarrow$ Select `telegram-finance-bot` and connect the `main` branch for automatic deployments.
    - Railway automatically detects the root `Dockerfile`.
+   - *(Recommended):* Enable GitHub branch protection requiring the `test-and-lint` CI check before merging PRs into `main` so broken code is never auto-deployed.
+   - *(Emergency Recovery):* GitHub Actions **Workflow Dispatch** (`deploy_target=railway`) remains available as a manual CLI fallback and never overwrites Railway service variables or Telegram webhook settings.
 
 2. **Configure Environment Variables:**
    Under **Variables**, add:
@@ -149,7 +159,7 @@ When upgrading an existing Railway webhook deployment to the refactored codebase
 - **Zero breaking changes for standard public/private deployments** when `BOT_MODE=webhook` and `TELEGRAM_WEBHOOK_SECRET` are already set.
 - **Explicit `ACCESS_MODE` recommended:** If you previously left `ALLOWED_CHAT_IDS` unset or `"0"` for public mode, set `ACCESS_MODE=public` explicitly to silence startup deprecation warnings. If you previously set `ALLOWED_CHAT_IDS` to specific chat IDs, set `ACCESS_MODE=private` explicitly (ensure no non-integer tokens or `0` are in `ALLOWED_CHAT_IDS`, because `AccessPolicy` now fails closed on malformed tokens).
 - **Retire legacy DB/feature variables:** `STORAGE_BACKEND`, `WATCHLIST_ENABLED`, `ALERTS_ENABLED`, and `DATA_DIR` are obsolete and can be removed from Railway Variables (no database or volume is used).
-- **CI/CD secret sync safety:** `.github/workflows/ci-cd.yml` (`workflow_dispatch` with `deploy_target=railway`) skips unset/empty GitHub secrets so manual deploys do not overwrite live Railway variables with blank values.
+- **CI/CD secret sync safety:** `.github/workflows/ci-cd.yml` (`workflow_dispatch` with `deploy_target=railway`) is an emergency CLI recovery deploy only (`railway link` + `railway up`) and never overwrites live Railway environment variables or Telegram webhook configuration.
 
 ### Railway Serverless / App-Sleeping Configuration
 
@@ -157,7 +167,7 @@ Railway provides an optional **Serverless** (App-Sleeping) toggle under:
 **Service Settings** $\rightarrow$ **Deploy** $\rightarrow$ **Serverless** (or **App Sleeping**).
 
 - **How it works:** Railway bases sleeping on the absence of incoming HTTP requests and outbound network activity. When an application remains idle (typically after 5–10 minutes of inactivity), Railway puts the container to sleep to conserve resources. When Telegram delivers an incoming webhook `POST`, Railway wakes the container to process the request.
-- **Cost implications:** Reduces billable vCPU and memory hours during idle hours (nights, weekends). However, Railway charges a base platform fee or usage minimum depending on your plan tier; Serverless does not guarantee absolute zero billing.
+- **Cost implications:** Combined with a single replica and stateless design (zero background pollers or periodic outbound calls), App Sleeping keeps idle usage minimal to stay within Railway's Free plan allowance ($0/month). Actual billing limits depend on your Railway plan tier and monthly traffic.
 - **Cold Starts & Latency:** Container wake-up duration is not guaranteed and varies depending on base image startup and network conditions. Cold starts can occasionally introduce noticeable response latency or produce transient gateway timeouts (HTTP 502/504) if initialization exceeds Telegram's immediate connection timeout.
 - **Telegram Retries & Queued Update Retention:** Telegram attempts to redeliver updates after an unsuccessful webhook request, but does not guarantee a specific retry schedule or backoff window. Telegram retains unconfirmed pending updates in its queue for **up to 24 hours**; if the webhook endpoint remains unreachable or continues failing, updates older than 24 hours expire and are permanently dropped. Do not rely on retries indefinitely—ensure your service returns HTTP 200 promptly.
 
@@ -223,12 +233,12 @@ Cloudflare Workers configure secrets via the Wrangler CLI and non-secret variabl
      https://<worker-name>.<your-subdomain>.workers.dev
    ```
 
-   *(Example Worker endpoint from this repository:)*
+   *(Example Worker endpoint format:)*
    ```text
-   https://telegram-finance-bot-webhook.mrcoffee.workers.dev/webhook
+   https://<worker-name>.<your-subdomain>.workers.dev/webhook
    ```
    > [!IMPORTANT]
-   > Do not register or modify the example production URL above. Always use your own Worker subdomain.
+   > Always use your own Worker subdomain and never expose production webhook URLs or secrets.
 
 6. **Verify the Health Check Endpoint:**
    Before registering with Telegram, test the `/health` endpoint with `curl`:
@@ -423,7 +433,7 @@ uv run python -m bot.manage_webhook info
 - **Output:** Outputs the raw JSON response from Telegram's `getWebhookInfo` method.
 - **Sample Output (Active Webhook):**
   ```json
-  {"url": "https://telegram-finance-bot-webhook.mrcoffee.workers.dev/webhook", "has_custom_certificate": false, "pending_update_count": 0, "max_connections": 40, "ip_address": "188.114.97.0"}
+  {"url": "https://<your-host>/webhook", "has_custom_certificate": false, "pending_update_count": 0, "max_connections": 40, "ip_address": "188.114.97.0"}
   ```
 - **Sample Output (Polling / No Webhook):**
   ```json

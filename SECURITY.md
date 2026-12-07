@@ -13,5 +13,5 @@ We will acknowledge receipt of your vulnerability report and work to resolve the
 ### Scope of Security Policy
 
 This security policy covers:
-- Core codebase under `bot/` directory.
+- Core and runtime codebases under `finance_core/`, `bot/`, and `cloudflare/`.
 - Secret leaks, packaging, and dependency concerns.
