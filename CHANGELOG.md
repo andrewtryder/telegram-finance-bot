@@ -4,6 +4,50 @@ All notable changes to this project will be documented in this file.
 
 This project uses [Release Please](https://github.com/googleapis/release-please) to automate version bumps, changelog updates, GitHub releases, and release tags from Conventional Commit messages.
 
+## [0.7.0](https://github.com/andrewtryder/telegram-finance-bot/compare/telegram-finance-bot-v0.6.2...telegram-finance-bot-v0.7.0) (2026-12-07)
+
+
+### Features
+
+* **core:** introduce typed domain models, provider protocols, and classified exceptions ([5677a00](https://github.com/andrewtryder/telegram-finance-bot/commit/5677a00be8af62eadb6b2c4a081297f72b79c5e5))
+
+
+### Bug Fixes
+
+* **runtime:** wire DI cache/rate-limiter/metrics, harden shutdown readiness, and safeguard CI Railway sync ([a4a61a6](https://github.com/andrewtryder/telegram-finance-bot/commit/a4a61a6386043d89ac2981438995d44a15bf3832))
+* **security:** enforce fail-closed access control, secret redaction, and input validation ([545758a](https://github.com/andrewtryder/telegram-finance-bot/commit/545758ae4062124d47d458860b31000bd1e421f2))
+* **webhook:** harden deduplication, delivery semantics, and independent rate limiting ([8826081](https://github.com/andrewtryder/telegram-finance-bot/commit/8826081228df1e4d643b246d5384cb77de650526))
+
+
+### Performance Improvements
+
+* **async:** add bounded provider concurrency, selective retries, and single-flight cache ([ae42373](https://github.com/andrewtryder/telegram-finance-bot/commit/ae42373f74144f31e7f69eb79a75a166564a0202))
+
+
+### Code Refactoring
+
+* **cloudflare:** reduce cloudflare/webhook.py to thin transport adapter ([74585c4](https://github.com/andrewtryder/telegram-finance-bot/commit/74585c47a31b4d1d91d49b1e271f9197a8b714eb))
+* **config:** replace import-time globals with validated Settings, DI bootstrap, and structured logging ([99021ab](https://github.com/andrewtryder/telegram-finance-bot/commit/99021abfe21cb90da978440c2b5554ee1b0eff5c))
+* **core:** extract shared symbols, market sessions, calculations, and metrics ([7440bfd](https://github.com/andrewtryder/telegram-finance-bot/commit/7440bfd544d5a48772b8627809d6a353b257bd1b))
+* **presentation:** unify HTML formatting and optimize dependency-free PNG chart renderer ([7fa6ed6](https://github.com/andrewtryder/telegram-finance-bot/commit/7fa6ed6f94da5388ace638bbcdbbdeb05a2ef055))
+* **providers:** implement YFinanceProvider and YahooHTTPProvider with contract tests ([57fb525](https://github.com/andrewtryder/telegram-finance-bot/commit/57fb52534daf9678e25571cc48706cd68c511272))
+* **services:** add shared application services, command registry, and dispatcher ([534c495](https://github.com/andrewtryder/telegram-finance-bot/commit/534c4952a6b6b63778d7fafd7a14f73d0698fed6))
+
+
+### Documentation
+
+* **railway:** prioritize Railway webhook deployment, config migration, and rollback guide ([3c920d5](https://github.com/andrewtryder/telegram-finance-bot/commit/3c920d5e0861eb1d22f4ec9013868ffd32059f72))
+
+
+### Continuous Integration
+
+* **hardening:** add coverage/mypy/Docker smoke tests and update documentation ([939b3e2](https://github.com/andrewtryder/telegram-finance-bot/commit/939b3e241561523fe50d536d89ddf23640e1a732))
+
+
+### Tests
+
+* add pytest-cov, reusable fixtures, and characterization test suite ([b1d3610](https://github.com/andrewtryder/telegram-finance-bot/commit/b1d36106ee3d8390e96172a747ffdf910d991684))
+
 ## [0.6.2](https://github.com/andrewtryder/telegram-finance-bot/compare/telegram-finance-bot-v0.6.1...telegram-finance-bot-v0.6.2) (2026-12-06)
 
 
