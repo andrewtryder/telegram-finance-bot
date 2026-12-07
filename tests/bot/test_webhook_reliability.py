@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -314,7 +315,8 @@ async def test_cf_telegram_429_returns_503_with_retry_after_and_allows_retry(mon
 
 
 @pytest.mark.asyncio
-async def test_send_action_failure_does_not_block_command():
+async def test_send_action_failure_does_not_block_command(monkeypatch):
+    monkeypatch.setenv("PTB_TIMEDELTA", "1")
     update = MagicMock(spec=Update)
     update.effective_message = MagicMock(spec=Message)
     update.effective_message.chat_id = 123
@@ -329,7 +331,7 @@ async def test_send_action_failure_does_not_block_command():
     ctx = MagicMock()
     ctx.args = []
     ctx.bot_data = {}
-    ctx.bot.send_chat_action = AsyncMock(side_effect=RetryAfter(1))
+    ctx.bot.send_chat_action = AsyncMock(side_effect=RetryAfter(timedelta(seconds=1)))
 
     await dispatch_ptb_command("start", update, ctx, chat_action=ChatAction.TYPING)
     update.effective_message.reply_text.assert_awaited_once()
