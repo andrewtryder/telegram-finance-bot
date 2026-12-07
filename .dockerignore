@@ -29,6 +29,7 @@ tests/
 .cursorrules
 .Jules/
 .pre-commit-config.yaml
+.railwayignore
 .github/
 release-please-config.json
 .release-please-manifest.json

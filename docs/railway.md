@@ -49,7 +49,7 @@ Run the [local validation checks](getting-started.md#development-checks). Then d
 railway up
 ```
 
-This uploads local source to the selected Railway service and builds it using the included Dockerfile. A Git remote or GitHub account is not needed. Railway's CLI respects ignore rules by default; inspect the source directory for secrets and unnecessary files before upload, and do not use `--no-gitignore`. Keep secrets in Railway Variables, not in the upload. The Dockerfile starts `python -m bot.webhook` when `BOT_MODE=webhook`.
+This uploads local source to the selected Railway service and builds it using the included Dockerfile. A Git remote or GitHub account is not needed. The repository includes both `.railwayignore` and `.dockerignore` so local `.env` files, virtual environments, caches, and non-runtime directories are excluded even when uploading from an extracted archive without `.git`. Still inspect the source directory for secrets before uploading, avoid `--no-gitignore` unless intentionally overriding ignore rules, and keep secrets in Railway Variables rather than the upload. The Dockerfile starts `python -m bot.webhook` when `BOT_MODE=webhook`.
 
 Check the deployment and logs:
 

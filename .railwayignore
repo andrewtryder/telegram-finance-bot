@@ -1,0 +1,41 @@
+# Local secrets & environment files
+.env
+.env.*
+!.env.example
+.dev.vars*
+
+# Version control & IDE
+.git/
+.vscode/
+.idea/
+.cursorrules
+.Jules/
+.DS_Store
+
+# Virtual environments & Python caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Build artifacts, tests, docs & other runtimes
+build/
+dist/
+tests/
+docs/
+cloudflare/
+wrangler.jsonc
+.wrangler/
+node_modules/
+.github/
+.pre-commit-config.yaml
