@@ -91,13 +91,10 @@ Optional variables (with defaults):
 
 ### Step-by-Step Setup
 
-1. **Connect GitHub Repository in Railway (Automatic Deployments):**
-   - In the [Railway Dashboard](https://railway.app), open your project (e.g., US East region, single replica).
-   - Click **+ New** $\rightarrow$ **GitHub Repo** $\rightarrow$ Select `telegram-finance-bot` and connect the `main` branch for automatic deployments.
-   - Railway automatically detects the root `Dockerfile`.
-   - *(Recommended):* Enable GitHub branch protection requiring the `test-and-lint` CI check before merging PRs into `main` so broken code is never auto-deployed.
-   - *(Emergency Recovery):* GitHub Actions **Workflow Dispatch** (`deploy_target=railway`) remains available as a manual CLI fallback and never overwrites Railway service variables or Telegram webhook settings.
-
+1. **Choose a deployment method (GitHub is optional):**
+   - **Direct CLI upload:** Create or select an empty/existing service in Railway, configure variables in step 2, then run `railway login`, `railway link`, `railway status` and `railway up` from the local project directory. Check the linked project, environment and service before uploading. No GitHub account or repository is required.
+   - **Optional GitHub automation:** Connect a repository and branch to the existing service in Railway's Source settings. For new deployments, you can also create a service from a repository. Railway detects the root Dockerfile. Consider Wait for CI and required checks before merging production changes.
+   - For a complete standalone guide, see [Deploy on Railway](railway.md). The upstream GitHub Actions emergency workflow is optional and does not overwrite live Railway variables.
 2. **Configure Environment Variables:**
    Under **Variables**, add:
    - `BOT_MODE`: `webhook`
@@ -135,7 +132,7 @@ Optional variables (with defaults):
 
 6. **Register the Webhook with Telegram (Initial Setup Only):**
    > [!NOTE]
-   > If you already have a working Railway webhook deployment and only push application code updates while keeping the same domain and `TELEGRAM_WEBHOOK_SECRET`, **do not** delete or re-register the webhook. Telegram preserves pending updates automatically during restarts.
+   > If you already have a working Railway webhook deployment and only deploy application code updates while keeping the same domain and `TELEGRAM_WEBHOOK_SECRET`, **do not** delete or re-register the webhook. Telegram preserves pending updates automatically during restarts.
    ```bash
    export TELEGRAM_BOT_TOKEN="<your-bot-token>"
    export TELEGRAM_WEBHOOK_SECRET="<your-webhook-secret>"
@@ -167,7 +164,7 @@ Railway provides an optional **Serverless** (App-Sleeping) toggle under:
 **Service Settings** $\rightarrow$ **Deploy** $\rightarrow$ **Serverless** (or **App Sleeping**).
 
 - **How it works:** Railway bases sleeping on the absence of incoming HTTP requests and outbound network activity. When an application remains idle (typically after 5–10 minutes of inactivity), Railway puts the container to sleep to conserve resources. When Telegram delivers an incoming webhook `POST`, Railway wakes the container to process the request.
-- **Cost implications:** Combined with a single replica and stateless design (zero background pollers or periodic outbound calls), App Sleeping keeps idle usage minimal to stay within Railway's Free plan allowance ($0/month). Actual billing limits depend on your Railway plan tier and monthly traffic.
+- **Cost implications:** Combined with a single replica and stateless design (zero background pollers or periodic outbound calls), App Sleeping keeps idle usage minimal to reduce resource consumption. Whether hosting is free depends on the current Railway plan allowance and actual usage.
 - **Cold Starts & Latency:** Container wake-up duration is not guaranteed and varies depending on base image startup and network conditions. Cold starts can occasionally introduce noticeable response latency or produce transient gateway timeouts (HTTP 502/504) if initialization exceeds Telegram's immediate connection timeout.
 - **Telegram Retries & Queued Update Retention:** Telegram attempts to redeliver updates after an unsuccessful webhook request, but does not guarantee a specific retry schedule or backoff window. Telegram retains unconfirmed pending updates in its queue for **up to 24 hours**; if the webhook endpoint remains unreachable or continues failing, updates older than 24 hours expire and are permanently dropped. Do not rely on retries indefinitely—ensure your service returns HTTP 200 promptly.
 
