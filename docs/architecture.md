@@ -45,7 +45,7 @@ flowchart TB
 
 ## Dependency Rules
 
-1. **`finance_core/` has zero third-party or runtime-specific imports.** It must never import `telegram`, `aiohttp`, `yfinance`, `httpx`, `cachetools`, `js`, or `pyodide`. Both Cloudflare Pyodide Workers and standard CPython containers import the exact same domain, security, formatting, chart rendering, and dispatch logic.
+1. **`finance_core/` has zero third-party or runtime-specific imports.** It must never import `telegram`, `aiohttp`, `yfinance`, `httpx`, `js`, or `pyodide`. Both Cloudflare Pyodide Workers and standard CPython containers import the exact same domain, security, formatting, chart rendering, and dispatch logic.
 2. **Adapters depend inward on `finance_core/`.** `bot/` and `cloudflare/` handle runtime-specific concerns (HTTP servers, Worker `fetch()`, `python-telegram-bot` Application wiring, Yahoo HTTP vs `yfinance` calls, Telegram API delivery) and construct services via `bootstrap.py`.
 3. **Cloudflare bundling uses a deterministic stage directory.** `cloudflare/build_bundle.py` (invoked by `wrangler.jsonc`) stages only `cloudflare/` and `finance_core/` into `build/cloudflare/` so Wrangler never bundles `.venv` or dev dependencies.
 

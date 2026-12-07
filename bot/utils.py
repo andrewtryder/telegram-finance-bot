@@ -1,23 +1,11 @@
-import asyncio
 import logging
-import random
 from functools import wraps
 
 from telegram import Update
 from telegram.ext import ContextTypes
 
 from bot import config
-from bot.config import ALLOWED_CHAT_IDS
-from finance_core.presentation import (
-    DIVIDER as DIVIDER,
-)
-from finance_core.presentation import (
-    format_market_cap,
-    format_market_time_utc,
-    trend_arrow,
-    truncate_text,
-)
-from finance_core.security import AccessConfigError, RateLimiter, validate_http_url
+from finance_core.security import AccessConfigError, RateLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +44,7 @@ def command_guard(func):
             policy = settings.access_policy
         else:
             try:
-                allowed_override = ALLOWED_CHAT_IDS if ALLOWED_CHAT_IDS is not config.ALLOWED_CHAT_IDS else None
-                policy = config.get_access_policy(allowed_override=allowed_override)
+                policy = config.get_access_policy()
             except AccessConfigError as exc:
                 logger.error("Access policy invalid during %s: %s", func.__name__, exc)
                 await message.reply_text("Access denied. Bot access configuration is invalid.")
@@ -97,66 +84,3 @@ def command_guard(func):
         return await func(update, context, *args, **kwargs)
 
     return wrapper
-
-
-def send_action(action):
-    """Sends `action` while processing func command; failures never block command execution."""
-
-    def decorator(func):
-        @wraps(func)
-        async def command_func(update, context, *args, **kwargs):
-            message = update.effective_message
-            if message:
-                try:
-                    await context.bot.send_chat_action(chat_id=message.chat_id, action=action)
-                except Exception as exc:
-                    logger.debug("Ignoring send_chat_action failure: %s", type(exc).__name__)
-            return await func(update, context, *args, **kwargs)
-
-        return command_func
-
-    return decorator
-
-
-def _trend_arrow(change: float | None) -> str:
-    """Returns a directional indicator for a price/level change."""
-    return trend_arrow(change)
-
-
-def _format_market_time(info: dict) -> str:
-    return format_market_time_utc(info.get("regularMarketTime"))
-
-
-def _format_large_number(num: float | None, currency: str | None = "USD") -> str:
-    return format_market_cap(num, currency=currency)
-
-
-def _truncate_text(text: str | None, max_length: int = 400) -> str:
-    return truncate_text(text, max_length=max_length)
-
-
-async def execute_provider_call(coro_func, *args, **kwargs):
-    """
-    Executes a provider-backed function with timeout and retries (with backoff/jitter).
-    Attempts: 2 total (1 retry).
-    """
-    from bot import config
-
-    max_attempts = 2
-    last_ex = None
-
-    for attempt in range(max_attempts):
-        try:
-            return await asyncio.wait_for(coro_func(*args, **kwargs), timeout=config.PROVIDER_TIMEOUT)
-        except (TimeoutError, Exception) as e:
-            last_ex = e
-            logger.warning(f"Provider call failed (attempt {attempt + 1}/{max_attempts}): {e}")
-            if attempt < max_attempts - 1:
-                sleep_time = config.INITIAL_BACKOFF * (2**attempt) + random.uniform(0, 0.1)
-                await asyncio.sleep(sleep_time)
-
-    raise last_ex
-
-
-def validate_url(url: str | None) -> bool:
-    return validate_http_url(url)

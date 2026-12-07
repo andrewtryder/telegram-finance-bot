@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -15,8 +16,9 @@ from telegram.ext import ApplicationBuilder, CommandHandler
 from telegram.request import BaseRequest
 
 from bot import config
+from bot.commands._adapter import dispatch_ptb_command
 from bot.main import register_handlers
-from bot.utils import RATE_LIMITER, USER_COOLDOWNS, command_guard, send_action
+from bot.utils import RATE_LIMITER, USER_COOLDOWNS, command_guard
 from bot.webhook import create_server
 from cloudflare import webhook as cf_webhook
 from finance_core.infrastructure import AcquireResult, UpdateDeduplicator
@@ -309,26 +311,30 @@ async def test_cf_telegram_429_returns_503_with_retry_after_and_allows_retry(mon
     assert attempts == 2
 
 
-# --- Independent Rate Limiting & send_action resilience ---
+# --- Independent Rate Limiting & chat action resilience ---
 
 
 @pytest.mark.asyncio
-async def test_send_action_failure_does_not_block_command():
-    called = False
-
-    @send_action(ChatAction.TYPING)
-    async def cmd(_update, _context):
-        nonlocal called
-        called = True
-
+async def test_send_action_failure_does_not_block_command(monkeypatch):
+    monkeypatch.setenv("PTB_TIMEDELTA", "1")
     update = MagicMock(spec=Update)
     update.effective_message = MagicMock(spec=Message)
     update.effective_message.chat_id = 123
-    ctx = MagicMock()
-    ctx.bot.send_chat_action = AsyncMock(side_effect=RetryAfter(1))
+    update.effective_message.reply_text = AsyncMock()
+    update.effective_chat = MagicMock(spec=Chat)
+    update.effective_chat.id = 123
+    update.effective_chat.type = ChatType.PRIVATE
+    update.effective_user = MagicMock(spec=User)
+    update.effective_user.id = 456
+    update.effective_user.first_name = "Alex"
 
-    await cmd(update, ctx)
-    assert called is True
+    ctx = MagicMock()
+    ctx.args = []
+    ctx.bot_data = {}
+    ctx.bot.send_chat_action = AsyncMock(side_effect=RetryAfter(timedelta(seconds=1)))
+
+    await dispatch_ptb_command("start", update, ctx, chat_action=ChatAction.TYPING)
+    update.effective_message.reply_text.assert_awaited_once()
 
 
 @pytest.mark.asyncio

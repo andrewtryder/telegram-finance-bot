@@ -1,4 +1,4 @@
-from bot.symbols import (
+from finance_core.domain.symbols import (
     crypto_display_symbol,
     is_crypto_symbol,
     resolve_market_symbol,

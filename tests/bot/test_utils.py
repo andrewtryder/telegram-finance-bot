@@ -6,7 +6,8 @@ from telegram.constants import ChatAction, ChatType
 from telegram.ext import ContextTypes
 
 from bot import config
-from bot.utils import USER_COOLDOWNS, command_guard, send_action
+from bot.commands._adapter import dispatch_ptb_command
+from bot.utils import USER_COOLDOWNS, command_guard
 
 
 @pytest.fixture(autouse=True)
@@ -135,18 +136,15 @@ async def test_command_guard_rate_limiting_active(mock_update, mock_context):
 
 
 @pytest.mark.asyncio
-async def test_send_action_uses_effective_message_for_edited_update(mock_update, mock_context):
+async def test_dispatch_chat_action_uses_effective_message_for_edited_update(mock_update, mock_context):
+    mock_update.effective_user.first_name = "Alex"
+    mock_update.message = None
+    mock_context.args = []
+    mock_context.bot_data = {}
     mock_context.bot = MagicMock()
     mock_context.bot.send_chat_action = AsyncMock()
-    mock_update.message = None
-    called = False
 
-    @send_action(ChatAction.TYPING)
-    async def sample_handler(update, context):
-        nonlocal called
-        called = True
+    await dispatch_ptb_command("start", mock_update, mock_context, chat_action=ChatAction.TYPING)
 
-    await sample_handler(mock_update, mock_context)
-
-    assert called is True
     mock_context.bot.send_chat_action.assert_awaited_once_with(chat_id=12345, action=ChatAction.TYPING)
+    mock_update.effective_message.reply_text.assert_awaited_once()
