@@ -38,7 +38,8 @@ async def test_failed_update_can_be_retried():
 
 @pytest.mark.asyncio
 async def test_start_routes_through_existing_handlers(monkeypatch):
-    monkeypatch.setattr("bot.utils.ALLOWED_CHAT_IDS", set())
+    monkeypatch.setattr("bot.config.ACCESS_MODE", "public")
+    monkeypatch.setattr("bot.config.ALLOWED_CHAT_IDS", set())
 
     class TelegramStub(BaseRequest):
         read_timeout = 5

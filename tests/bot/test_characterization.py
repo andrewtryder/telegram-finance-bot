@@ -19,7 +19,6 @@ from bot.commands import (
     stockinfo,
     stocknews,
 )
-from bot.services import QUOTE_CACHE, SEARCH_CACHE
 from bot.utils import USER_COOLDOWNS
 from cloudflare import webhook as cf_webhook
 from tests.conftest import make_cf_env, make_telegram_update
@@ -32,16 +31,12 @@ def reset_all_runtime_state(monkeypatch):
     config.ALLOWED_CHAT_IDS.clear()
     config.ADMIN_USER_IDS.clear()
     USER_COOLDOWNS.clear()
-    QUOTE_CACHE.clear()
-    SEARCH_CACHE.clear()
     cf_webhook.UPDATE_DEDUPLICATOR.clear()
     cf_webhook.RATE_LIMITER.clear()
     cf_webhook.CACHE.clear()
     cf_webhook.PROVIDER.clear_caches()
     yield
     USER_COOLDOWNS.clear()
-    QUOTE_CACHE.clear()
-    SEARCH_CACHE.clear()
     cf_webhook.UPDATE_DEDUPLICATOR.clear()
     cf_webhook.RATE_LIMITER.clear()
     cf_webhook.CACHE.clear()

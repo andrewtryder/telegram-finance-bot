@@ -3,15 +3,13 @@ import os
 
 from dotenv import find_dotenv, load_dotenv
 
-from finance_core.infrastructure import JsonLogFormatter, configure_logging
+from finance_core.infrastructure import configure_logging
 from finance_core.security import AccessConfigError, AccessPolicy, redact_secrets
 
 # Load environment variables from CWD .env if present
 _dotenv_path = find_dotenv(usecwd=True)
 if _dotenv_path:
     load_dotenv(dotenv_path=_dotenv_path)
-
-JsonFormatter = JsonLogFormatter
 
 
 def _configure_logging() -> logging.Logger:
@@ -34,7 +32,6 @@ def _configure_logging() -> logging.Logger:
     )
 
 
-LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 logger = _configure_logging()
 
 # Constants
@@ -42,8 +39,6 @@ TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 HONEYBADGER_API_KEY = os.getenv("HONEYBADGER_API_KEY")
 HONEYBADGER_ENVIRONMENT = os.getenv("HONEYBADGER_ENVIRONMENT") or os.getenv("RAILWAY_ENVIRONMENT") or "development"
 PROVIDER_TIMEOUT = float(os.getenv("PROVIDER_TIMEOUT", "10.0"))
-INITIAL_BACKOFF = float(os.getenv("INITIAL_BACKOFF", "0.5"))
-MAX_SEARCH_LEN = 64
 
 
 BOT_MODE = os.getenv("BOT_MODE", "webhook").strip().lower()
@@ -89,12 +84,12 @@ except AccessConfigError as _exc:
     logger.error("Invalid access configuration: %s", ACCESS_CONFIG_ERROR)
 
 
-def get_access_policy(allowed_override: set[int] | None = None) -> AccessPolicy:
+def get_access_policy() -> AccessPolicy:
     """Build an AccessPolicy from current config state, failing closed on invalid settings."""
     if ACCESS_CONFIG_ERROR:
         raise AccessConfigError(ACCESS_CONFIG_ERROR)
 
-    allowed = ALLOWED_CHAT_IDS if allowed_override is None else allowed_override
+    allowed = ALLOWED_CHAT_IDS
     mode = (ACCESS_MODE or "").strip().lower()
 
     if mode == "private":
@@ -130,10 +125,6 @@ def validate_config() -> None:
     if BOT_MODE not in ("polling", "webhook"):
         raise ValueError("BOT_MODE must be polling or webhook")
     get_access_policy()
-
-
-INDEX_MAPPING = {"^GSPC": "S&P 500", "^DJI": "Dow Jones", "^IXIC": "Nasdaq"}
-FUTURES_MAPPING = {"ES=F": "S&P 500 Futures", "NQ=F": "Nasdaq 100 Futures", "YM=F": "Dow Futures"}
 
 
 _UNSET = object()

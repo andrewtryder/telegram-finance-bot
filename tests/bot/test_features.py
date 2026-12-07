@@ -1,6 +1,6 @@
-from bot.chart import render_chart
 from bot.metrics import record_command, record_error, reset, snapshot
-from bot.symbols import is_crypto_symbol, to_yfinance_crypto, to_yfinance_stock
+from finance_core.domain.symbols import is_crypto_symbol, to_yfinance_crypto, to_yfinance_stock
+from finance_core.presentation import render_chart
 
 
 def test_metrics_snapshot():
