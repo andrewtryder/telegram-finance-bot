@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 This project uses [Release Please](https://github.com/googleapis/release-please) to automate version bumps, changelog updates, GitHub releases, and release tags from Conventional Commit messages.
 
+## [0.7.1](https://github.com/andrewtryder/telegram-finance-bot/compare/telegram-finance-bot-v0.7.0...telegram-finance-bot-v0.7.1) (2026-12-07)
+
+
+### Code Refactoring
+
+* **cleanup:** migrate legacy tests to finance_core and retire obsolete wrappers ([f9a3bfc](https://github.com/andrewtryder/telegram-finance-bot/commit/f9a3bfc62904f7f5a2194d5e6b938e888de20660))
+
+
+### Documentation
+
+* **hygiene:** align deployment docs, private config examples, and agent instructions ([3a2f602](https://github.com/andrewtryder/telegram-finance-bot/commit/3a2f60272400b74d68d6789fcfe7e6990645f0da))
+* simplify getting started and document standalone Railway deployments ([dad20f5](https://github.com/andrewtryder/telegram-finance-bot/commit/dad20f5e9c99496c601cb30c8e138bf3d0ec4c90))
+
+
+### Continuous Integration
+
+* **pr-lint:** switch PR Lint from pull_request_target to pull_request ([f451b45](https://github.com/andrewtryder/telegram-finance-bot/commit/f451b45c20ea1e5b5083e64d75f39fc72541c64b))
+* **workflows:** harden manual deploys, pin actions and CLIs, and clean release config ([37869bd](https://github.com/andrewtryder/telegram-finance-bot/commit/37869bdda66743356b4121451d782ed476217b32))
+
 ## [0.7.0](https://github.com/andrewtryder/telegram-finance-bot/compare/telegram-finance-bot-v0.6.2...telegram-finance-bot-v0.7.0) (2026-12-07)
 
 
