@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy_target:
-        description: "Deployment target (choose one)"
+        description: "Emergency manual deployment target (Railway deploys automatically from main)"
         required: true
         type: choice
         options:
@@ -16,27 +16,33 @@ on:
           - railway
           - cloudflare
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
-  # TEST AND LINT (Runs tests and linter before deploy on pushes/PRs)
+  # TEST AND LINT (Runs tests, type checks, packaging dry-run, and Docker smoke test)
   test-and-lint:
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.7"
           python-version: "3.12"
 
-      - name: Install dependencies
-        run: uv sync --frozen
+      - name: Verify Lockfile & Install Dependencies
+        run: |
+          uv lock --check
+          uv sync --frozen
 
       - name: Run Ruff Linter
         run: |
@@ -51,14 +57,15 @@ jobs:
           uv run --frozen python -m pytest tests/ --cov=finance_core --cov=bot --cov=cloudflare --cov-branch --cov-fail-under=80 --cov-report=term-missing
 
       - name: Validate Cloudflare Worker Packaging
-        run: npx --yes wrangler@4 deploy --dry-run
+        run: npx --yes wrangler@4.171.0 deploy --dry-run
 
       - name: Docker Build & Import Smoke Test
         run: |
           docker build -t telegram-finance-bot:ci .
           docker run --rm telegram-finance-bot:ci python -c "import bot.main, bot.webhook, finance_core; print('Docker imports OK')"
 
-  # JOB 3: DEPLOYMENT (Manual Railway deployment via workflow_dispatch after tests pass)
+  # EMERGENCY RECOVERY DEPLOYMENT (Railway deploys automatically from GitHub main;
+  # this manual job never modifies Railway variables or Telegram webhook registration.)
   deploy:
     needs: test-and-lint
     if: github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'railway'
@@ -68,49 +75,25 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Install Railway CLI
-        run: |
-          curl -fsSL https://railway.com/install.sh | bash
-          echo "$HOME/.railway/bin" >> "$GITHUB_PATH"
+      - name: Set up Node.js for pinned Railway CLI
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
 
       # Account/workspace tokens use RAILWAY_API_TOKEN (not RAILWAY_TOKEN).
       # Project tokens alone auto-scope; API tokens need an explicit link.
       - name: Link Railway project
-        run: railway link --project "$RAILWAY_PROJECT_ID" --environment "$RAILWAY_ENVIRONMENT_ID" --service "$RAILWAY_SERVICE_NAME"
+        run: npx --yes @railway/cli@5.78.0 link --project "$RAILWAY_PROJECT_ID" --environment "$RAILWAY_ENVIRONMENT_ID" --service "$RAILWAY_SERVICE_NAME"
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
           RAILWAY_PROJECT_ID: ${{ secrets.RAILWAY_PROJECT_ID }}
           RAILWAY_ENVIRONMENT_ID: ${{ secrets.RAILWAY_ENVIRONMENT_ID }}
           RAILWAY_SERVICE_NAME: ${{ secrets.RAILWAY_SERVICE_NAME }}
 
-      - name: Sync GitHub Secrets to Railway
-        run: |
-          vars=(
-            "BOT_MODE=webhook"
-            "DROP_PENDING_UPDATES=false"
-            "HONEYBADGER_ENVIRONMENT=production"
-          )
-          [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && vars+=("TELEGRAM_BOT_TOKEN=$TELEGRAM_BOT_TOKEN")
-          [ -n "${TELEGRAM_WEBHOOK_SECRET:-}" ] && vars+=("TELEGRAM_WEBHOOK_SECRET=$TELEGRAM_WEBHOOK_SECRET")
-          [ -n "${ACCESS_MODE:-}" ] && vars+=("ACCESS_MODE=$ACCESS_MODE")
-          [ -n "${ALLOWED_CHAT_IDS:-}" ] && vars+=("ALLOWED_CHAT_IDS=$ALLOWED_CHAT_IDS")
-          [ -n "${ADMIN_USER_IDS:-}" ] && vars+=("ADMIN_USER_IDS=$ADMIN_USER_IDS")
-          [ -n "${HONEYBADGER_API_KEY:-}" ] && vars+=("HONEYBADGER_API_KEY=$HONEYBADGER_API_KEY")
-          railway variables set "${vars[@]}" --service "$RAILWAY_SERVICE_NAME"
-        env:
-          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
-          RAILWAY_SERVICE_NAME: ${{ secrets.RAILWAY_SERVICE_NAME }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
-          ACCESS_MODE: ${{ secrets.ACCESS_MODE }}
-          ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
-          ADMIN_USER_IDS: ${{ secrets.ADMIN_USER_IDS }}
-          HONEYBADGER_API_KEY: ${{ secrets.HONEYBADGER_API_KEY }}
-
       - name: Deploy via Railway CLI
-        run: railway up --detach --service "$RAILWAY_SERVICE_NAME"
+        run: npx --yes @railway/cli@5.78.0 up --detach --service "$RAILWAY_SERVICE_NAME"
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
           RAILWAY_SERVICE_NAME: ${{ secrets.RAILWAY_SERVICE_NAME }}
@@ -122,12 +105,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22"
       - name: Deploy Worker
-        run: npx --yes wrangler@4 deploy --keep-vars
+        run: npx --yes wrangler@4.171.0 deploy --keep-vars
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

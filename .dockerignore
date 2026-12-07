@@ -2,11 +2,18 @@
 .git
 .gitignore
 
-# Python artifacts
+# Python artifacts & local caches
 __pycache__/
 *.py[cod]
 *.egg-info/
 .eggs/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
 
 # Virtual environments
 .venv/
@@ -16,18 +23,26 @@ env/
 # Test suite
 tests/
 
-# Development tools / IDE
+# Development tools / IDE & CI config
 .vscode/
 .idea/
 .cursorrules
 .Jules/
 .pre-commit-config.yaml
+.github/
+release-please-config.json
+.release-please-manifest.json
+version.txt
+AI_INSTRUCTIONS.md
 
-# Local secrets
+# Local secrets & Cloudflare runtime
 .env
 node_modules/
 .wrangler/
 .dev.vars*
+cloudflare/
+wrangler.jsonc
+Procfile
 
 # Documentation & extras (not needed in image)
 *.md

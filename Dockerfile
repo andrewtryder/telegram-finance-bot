@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml uv.lock ./
 
 # Install the locked runtime dependencies into a virtual environment.
-RUN uv sync --frozen --no-dev --no-install-project
+RUN UV_NO_CACHE=1 uv sync --frozen --no-dev --no-install-project
 
 # Stage 2: Final minimal stage
 FROM python:3.12-slim
@@ -31,7 +31,9 @@ RUN adduser --disabled-password --gecos "" botuser \
     && chown -R botuser:botuser /app
 USER botuser
 
-ENV PATH="/app/.venv/bin:$PATH"
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
 # Default entrypoint
 CMD ["sh", "-c", "case \"${BOT_MODE:-webhook}\" in polling) exec python -m bot.main ;; webhook) exec python -m bot.webhook ;; *) echo 'Invalid BOT_MODE' >&2; exit 1 ;; esac"]
