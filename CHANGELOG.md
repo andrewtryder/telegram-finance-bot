@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project uses [Release Please](https://github.com/googleapis/release-please) to automate version bumps, changelog updates, GitHub releases, and release tags from Conventional Commit messages.
 
+## [0.7.2](https://github.com/andrewtryder/telegram-finance-bot/compare/telegram-finance-bot-v0.7.1...telegram-finance-bot-v0.7.2) (2026-12-14)
+
+
+### Continuous Integration
+
+* restore codeql workflow for dependabot PRs ([#110](https://github.com/andrewtryder/telegram-finance-bot/issues/110)) ([2f794cb](https://github.com/andrewtryder/telegram-finance-bot/commit/2f794cb224e9c2cea12a40619cdc8eb70c977145))
+
 ## [0.7.1](https://github.com/andrewtryder/telegram-finance-bot/compare/telegram-finance-bot-v0.7.0...telegram-finance-bot-v0.7.1) (2026-12-07)
 
 
