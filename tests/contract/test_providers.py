@@ -7,6 +7,7 @@ import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -75,7 +76,7 @@ def _make_cf_from_chart_fixture(
     fixture: dict[str, Any], summary_fixture: dict[str, Any] | None = None
 ) -> YahooHTTPProvider:
     async def fake_fetch(url: str, _opts=None, **_kwargs):
-        if "fc.yahoo.com" in url:
+        if urlsplit(str(url)).hostname == "fc.yahoo.com":
             return _MockHTTPResponse(200, "", headers={"set-cookie": "B=abc123; Path=/"})
         if "getcrumb" in url:
             return _MockHTTPResponse(200, "crumb123")
@@ -150,7 +151,7 @@ async def test_company_profile_and_crumb_caching():
 
     async def counting_fetch(url: str, _opts=None, **_kwargs):
         calls.append(url)
-        if "fc.yahoo.com" in url:
+        if urlsplit(str(url)).hostname == "fc.yahoo.com":
             return _MockHTTPResponse(200, "", headers={"set-cookie": "B=xyz; Path=/"})
         if "getcrumb" in url:
             return _MockHTTPResponse(200, "crumb_xyz")

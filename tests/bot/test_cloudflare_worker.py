@@ -4,6 +4,7 @@ import datetime
 import json
 import zoneinfo
 from unittest.mock import AsyncMock
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -408,7 +409,7 @@ async def test_cloudflare_all_core_commands(monkeypatch):
             return self._payload if isinstance(self._payload, str) else json.dumps(self._payload)
 
     async def mock_cf_fetch(url, **_opts):
-        if "fc.yahoo.com" in url:
+        if urlsplit(str(url)).hostname == "fc.yahoo.com":
             return _MockYahooResp(200, "", {"set-cookie": "B=abc; Path=/"})
         if "getcrumb" in url:
             return _MockYahooResp(200, "crumb123")
