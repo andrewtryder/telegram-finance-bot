@@ -128,12 +128,13 @@ def validate_config() -> None:
 
 
 _UNSET = object()
+_ENVIRONMENT_UNSET = object()
 
 
-def init_honeybadger(api_key: object = _UNSET, environment: object = _UNSET) -> bool:
+def init_honeybadger(api_key: object = _UNSET, environment: object = _ENVIRONMENT_UNSET) -> bool:
     """Configure Honeybadger when an API key is present. Returns True if enabled."""
     key = HONEYBADGER_API_KEY if api_key is _UNSET else api_key
-    env_name = HONEYBADGER_ENVIRONMENT if environment is _UNSET else (environment or "development")
+    env_name = HONEYBADGER_ENVIRONMENT if environment is _ENVIRONMENT_UNSET else (environment or "development")
     if not key:
         logger.info("HONEYBADGER_API_KEY not set; error reporting disabled.")
         return False

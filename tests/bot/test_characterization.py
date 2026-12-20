@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import pytest
 
 from bot import config
@@ -133,7 +135,7 @@ async def test_cloudflare_all_commands_characterization(monkeypatch):
             return self._payload if isinstance(self._payload, str) else json.dumps(self._payload)
 
     async def fake_cf_fetch(url, **_opts):
-        if "fc.yahoo.com" in url:
+        if urlsplit(str(url)).hostname == "fc.yahoo.com":
             return _MockCFResp(200, "", {"set-cookie": "B=abc; Path=/"})
         if "getcrumb" in url:
             return _MockCFResp(200, "crumb123")
