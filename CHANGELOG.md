@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project uses [Release Please](https://github.com/googleapis/release-please) to automate version bumps, changelog updates, GitHub releases, and release tags from Conventional Commit messages.
 
+## [0.7.3](https://github.com/andrewtryder/telegram-finance-bot/compare/telegram-finance-bot-v0.7.2...telegram-finance-bot-v0.7.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* resolve CodeQL clear-text logging and URL substring alerts ([#112](https://github.com/andrewtryder/telegram-finance-bot/issues/112)) ([6cc97ff](https://github.com/andrewtryder/telegram-finance-bot/commit/6cc97ffea59f490d6c5fc3c84c119f0d58909dbc))
+
 ## [0.7.2](https://github.com/andrewtryder/telegram-finance-bot/compare/telegram-finance-bot-v0.7.1...telegram-finance-bot-v0.7.2) (2026-12-14)
 
 
